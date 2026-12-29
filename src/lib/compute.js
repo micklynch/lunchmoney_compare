@@ -87,20 +87,23 @@ export function normalise(raw) {
     .sort((a, b) => a.ts - b.ts);
 }
 
-/** Expenses count as positive spend regardless of how the API signs them. */
-export const spendOf = t => (t.isIncome ? 0 : t.excluded ? 0 : Math.abs(t.amount));
+/**
+ * Lunchmoney returns debits as positive and credits as negative, so the signed
+ * amount is the spend: a refund in a spending category reduces it.
+ */
+export const spendOf = t => (t.isIncome || t.excluded ? 0 : t.amount);
 export const incomeOf = t => (t.isIncome && !t.excluded ? Math.abs(t.amount) : 0);
 
 export const isSpend = t => !t.isIncome && !t.excluded;
 
 /**
  * Dense day-by-day cumulative series (index 0 = day 1). Missing days carry
- * forward so the curve is monotonic and continuous.
+ * forward so the curve is continuous. A refund makes it step down.
  */
 function cumulativeByDay(spendTxns, days) {
   const perDay = new Float64Array(days + 1);
   for (const t of spendTxns) {
-    if (t.day >= 1 && t.day <= days) perDay[t.day] += Math.abs(t.amount);
+    if (t.day >= 1 && t.day <= days) perDay[t.day] += t.amount;
   }
   const out = new Array(days);
   let run = 0;
@@ -150,7 +153,7 @@ export function buildCalendar(historyTxns, endDate) {
     if (d < start || d > end) continue;
     if (raw.exclude_from_totals) continue;
     if (raw.is_income) continue; // the grid shows spending, not net cash flow
-    const amt = Math.abs(num(raw.to_base != null && raw.to_base !== '' ? raw.to_base : raw.amount));
+    const amt = num(raw.to_base != null && raw.to_base !== '' ? raw.to_base : raw.amount);
     const k = ymd(d);
     const cur = totals.get(k) || { amount: 0, count: 0 };
     cur.amount += amt;
@@ -234,6 +237,41 @@ export function buildCalendar(historyTxns, endDate) {
   };
 }
 
+/* ── recurring bills still to be paid ──────────────────────── */
+
+/**
+ * Recurring items expected this month that had not been paid by `date`.
+ *
+ * Lunchmoney lists each expected date under `occurrences` with the payments it
+ * has matched to it. Reading those, rather than `missing_dates_within_range`,
+ * keeps past dates honest: a bill paid on the 20th was still due on the 6th.
+ * An overdue bill still counts, since it has yet to leave the account.
+ *
+ * @returns {null | {items: Array, total: number}} null when the API call failed
+ */
+export function buildRecurring(raw, date) {
+  if (!Array.isArray(raw)) return null;
+  const month = monthKey(date);
+  const asOf = ymd(date);
+  const complete = date.getDate() === daysInMonth(date.getFullYear(), date.getMonth());
+  const items = [];
+  for (const r of complete ? [] : raw) {
+    if (r.is_income || r.exclude_from_totals) continue;
+    const unpaid = r.occurrences
+      ? Object.entries(r.occurrences)
+        .filter(([, paid]) => !(paid || []).some(t => t.date <= asOf))
+        .map(([d]) => d)
+      : r.missing_dates_within_range || [];
+    const amount = round2(num(r.to_base ?? r.amount));
+    for (const d of unpaid) {
+      if (!d.startsWith(month)) continue; // occurrences also carries the neighbouring dates
+      items.push({ payee: r.payee || r.description || 'Recurring item', categoryId: r.category_id, amount, date: d, day: Number(d.slice(8, 10)) });
+    }
+  }
+  items.sort((a, b) => a.day - b.day || b.amount - a.amount);
+  return { items, total: round2(sum(items, i => i.amount)) };
+}
+
 /* ── budgets ──────────────────────────────────────────────────── */
 
 /**
@@ -245,7 +283,7 @@ export function buildCalendar(historyTxns, endDate) {
  * that is already in the past. Keeping one source of truth means the budget
  * meter always agrees with the headline figures.
  */
-export function buildBudgetModel(budgetsRaw, date, prevCategoryTotals, prevCategoryTotalsFull, spentByCat) {
+export function buildBudgetModel(budgetsRaw, date, prevCategoryTotals, prevCategoryTotalsFull, spentByCat, due = []) {
   if (!Array.isArray(budgetsRaw) || !budgetsRaw.length) return null;
   const key = `${monthKey(date)}-01`;
   const cur = monthMeta(date);
@@ -255,12 +293,14 @@ export function buildBudgetModel(budgetsRaw, date, prevCategoryTotals, prevCateg
   let totalBudget = 0;
   let totalSpent = 0;
   let overCount = 0;
+  const budgeted = new Set();
 
   for (const b of budgetsRaw) {
     if (b.is_group || b.is_income || b.exclude_from_budget || b.archived) continue;
     const d = b.data && b.data[key];
     const budget = Math.abs(num(d ? (d.budget_to_base ?? d.budget_amount) : 0));
     if (budget <= 0.005) continue;
+    budgeted.add(b.category_id);
 
     const name = cleanCategory(b.category_name);
     const spent = round2(spentByCat.get(name) || 0);
@@ -292,7 +332,6 @@ export function buildBudgetModel(budgetsRaw, date, prevCategoryTotals, prevCateg
 
   const remaining = round2(totalBudget - totalSpent);
   const expectedNow = round2((totalBudget * elapsed) / cur.days);
-  const dailyRate = elapsed > 0 ? totalSpent / elapsed : 0;
 
   return {
     rows,
@@ -301,9 +340,8 @@ export function buildBudgetModel(budgetsRaw, date, prevCategoryTotals, prevCateg
     elapsed,
     itemCount: rows.length,
     overCount,
-    /** run-rate month-end figure for the budgeted lines */
-    projected: round2(totalSpent + dailyRate * (cur.days - elapsed)),
-    burnPerDay: round2(dailyRate),
+    /** month-end figure for the budgeted lines: spent plus their unpaid bills */
+    projected: round2(totalSpent + sum(due.filter(i => budgeted.has(i.categoryId)), i => i.amount)),
     aheadOfPace: round2(totalSpent - expectedNow),
   };
 }
@@ -410,9 +448,9 @@ const MIN_HISTORY = 3;
  * Where the month ends if the rest of it is typical: spent so far, plus the
  * median of what recent months went on to spend from this same point.
  *
- * The run-rate cannot do this job. A mortgage paid on the 1st makes it read far
- * too high for weeks, and one due on the 29th makes it read far too low, which
- * turns a savings rate into nonsense. Null when there is too little history.
+ * The month-end projection counts only bills still due, so early in the month it
+ * leaves out weeks of groceries and would promise far too high a savings rate.
+ * Null when there is too little history.
  */
 export function typicalFinish(total, pastMonths) {
   if (pastMonths.length < MIN_HISTORY) return null;
@@ -422,25 +460,25 @@ export function typicalFinish(total, pastMonths) {
 /**
  * The rate so far is misleading mid-month too: it drops whenever a paycheque
  * has not landed yet. So the projection pairs the typical finish (or the
- * run-rate, for a new account) with the income a typical month brings in: the
+ * month-end projection, for a new account) with the income a typical month brings in: the
  * median of the last three complete months, or what has arrived if that is more.
  */
-export function buildSavings({ income, total, finish, runRate, remainingDays, pastTrend, prevIncome }) {
+export function buildSavings({ income, total, finish, projection, remainingDays, pastTrend, prevIncome }) {
   const recent = pastTrend.slice(-3).map(m => m.income).filter(v => v > 0);
   const typicalIncome = recent.length ? round2(median(recent)) : prevIncome;
   const projectedIncome = remainingDays > 0 ? Math.max(income, typicalIncome) : income;
-  const projectedSpend = remainingDays > 0 ? finish ?? runRate : total;
+  const projectedSpend = remainingDays > 0 ? finish ?? projection : total;
   const rateOf = (inc, sp) => (inc > 0 ? ((inc - sp) / inc) * 100 : null);
 
   const year = pastTrend.slice(-12);
   const avgRate = year.length ? rateOf(sum(year, m => m.income), sum(year, m => m.spending)) : null;
   const projectedRate = rateOf(projectedIncome, projectedSpend);
-  const matchRoom = avgRate == null ? null : projectedIncome * (1 - avgRate / 100) - total;
+  const matchRoom = avgRate == null ? null : projectedIncome * (1 - avgRate / 100) - projection;
 
   return {
     rate: rateOf(income, total),
     projectedRate,
-    basis: finish == null ? 'run-rate' : 'typical',
+    basis: finish == null ? 'bills' : 'typical',
     projectedSpend: round2(projectedSpend),
     projectedIncome: round2(projectedIncome),
     incomeStillDue: round2(projectedIncome - income),
@@ -449,7 +487,7 @@ export function buildSavings({ income, total, finish, runRate, remainingDays, pa
     avgRate,
     avgMonths: year.length,
     vsAvg: avgRate == null || projectedRate == null ? null : projectedRate - avgRate,
-    /** daily spend from here that would land exactly on the average rate */
+    /** daily spend from here, on top of bills due, that lands on the average rate */
     perDayToMatchAvg: matchRoom == null || remainingDays <= 0 ? null : round2(matchRoom / remainingDays),
   };
 }
@@ -497,10 +535,11 @@ export function buildBridge(categories, basis = 'same', maxDrivers = 7) {
  * @param {Array}  input.fullTxns      full current month (only used for past dates)
  * @param {Array}  input.historyTxns    the long window (today - HISTORY_MONTHS … today)
  * @param {Array}  input.budgets       raw budget payload
+ * @param {Array}  input.recurring     raw recurring items for the current month
  * @param {object} input.assets
  * @param {object} input.plaid
  */
-export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns, budgets, assets, plaid }) {
+export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns, budgets, recurring, assets, plaid }) {
   const cur = monthMeta(date);
   const prevDate = shiftMonths(date, -1);
   const prev = monthMeta(prevDate);
@@ -532,7 +571,6 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
 
   /* ── pacing ────────────────────────────────────────────── */
   const dailyAvg = elapsed > 0 ? total / elapsed : 0;
-  const runRate = round2(dailyAvg * cur.days);
 
   /* ── budgets ───────────────────────────────────────────── */
   const prevCatTotals = new Map();
@@ -551,15 +589,20 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     catNow.set(name, round2(sum(list, spendOf)));
   }
 
-  const budget = buildBudgetModel(budgets, date, prevCatTotals, prevCatTotalsFull, catNow);
+  const bills = buildRecurring(recurring, date);
+  const budget = buildBudgetModel(budgets, date, prevCatTotals, prevCatTotalsFull, catNow, bills?.items);
 
   /* ── projection ─────────────────────────────────────────
-     Deliberately the run-rate, not `spent + budget remaining` — that
-     expression always collapses to the budget total and tells you nothing.
-     The budget is surfaced separately as the target the projection is
-     measured against.                                          */
-  const projection = runRate;
-  const projectionBasis = 'run-rate';
+     Spent so far plus the recurring bills not yet paid, and nothing else: no
+     run-rate and no allowance for everyday spending. It is what the month
+     costs if you buy nothing more.                             */
+  const projection = round2(total + (bills ? bills.total : 0));
+  const projectionPoints = [];
+  for (let d = elapsed, y = total; d <= cur.days && remainingDays > 0; d++) {
+    // an overdue bill is drawn as landing tomorrow
+    if (d > elapsed && bills) y += sum(bills.items, i => (Math.max(i.day, elapsed + 1) === d ? i.amount : 0));
+    projectionPoints.push({ x: d, y: round2(y) });
+  }
   const unbudgeted = budget ? round2(Math.max(0, total - budget.total.spent)) : 0;
 
   /* ── category MoM table ────────────────────────────────── */
@@ -595,8 +638,8 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     if (d > date) continue; // never chart the future
     const idx = (d.getFullYear() - cur.year) * 12 + (d.getMonth() - cur.month) + N;
     if (idx < 0 || idx > N) continue;
-    const amt = Math.abs(num(raw.to_base != null && raw.to_base !== '' ? raw.to_base : raw.amount));
-    if (raw.is_income) incomeByMonth[idx] += amt;
+    const amt = num(raw.to_base != null && raw.to_base !== '' ? raw.to_base : raw.amount);
+    if (raw.is_income) incomeByMonth[idx] += Math.abs(amt);
     else spendByMonth[idx] += amt;
   }
 
@@ -639,7 +682,7 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
   const pastTrend = trend.slice(0, -1);
   const finish = typicalFinish(total, pastMonths);
   const savings = buildSavings({
-    income, total, finish, runRate, remainingDays, pastTrend,
+    income, total, finish, projection, remainingDays, pastTrend,
     prevIncome: round2(sum(allPrev, incomeOf)),
   });
   // the month in progress is charted where it is heading, not where it is
@@ -711,16 +754,16 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     deltaPct,
 
     dailyAvg: round2(dailyAvg),
-    runRate,
     projection,
-    projectionBasis,
+    projectionPoints,
+    bills,
     projectionVsPrev: round2(projection - prevTotal),
     projectionVsPrevPct: prevTotal > 0 ? ((projection - prevTotal) / prevTotal) * 100 : 0,
     projectionVsBudget: budget ? round2(projection - budget.total.budget) : null,
     unbudgetedSpend: unbudgeted,
 
-    /** what can be spent per remaining day before passing last month's total */
-    roomPerDay: remainingDays > 0 ? round2((prevTotal - total) / remainingDays) : null,
+    /** daily spend, on top of the bills due, that stays under last month's total */
+    roomPerDay: remainingDays > 0 ? round2((prevTotal - projection) / remainingDays) : null,
 
     savings,
     typicalFinish: finish,

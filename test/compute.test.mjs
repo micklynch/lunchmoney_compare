@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analyze, buildBridge, buildCalendar, buildPastMonths, buildSavings, monthMeta, typicalFinish, ymd,
+  analyze, buildBridge, buildCalendar, buildPastMonths, buildRecurring, buildSavings, monthMeta, typicalFinish, ymd,
 } from '../src/lib/compute.js';
 import { ribbon, spread, ticks } from '../src/lib/charts.js';
 
@@ -56,15 +56,15 @@ test('typical finish survives a mortgage on either end of the month', () => {
 
 test('savings projection waits for income that usually arrives later', () => {
   const pastTrend = [8000, 8000, 8000].map(income => ({ income, spending: 6000 }));
-  const s = buildSavings({ income: 4000, total: 4500, finish: 6000, runRate: 9000, remainingDays: 10, pastTrend, prevIncome: 8000 });
+  const s = buildSavings({ income: 4000, total: 4500, finish: 6000, projection: 4800, remainingDays: 10, pastTrend, prevIncome: 8000 });
   assert.ok(s.rate < 0);
   assert.equal(s.projectedRate, 25);
   assert.equal(s.vsAvg, 0);
-  assert.equal(s.perDayToMatchAvg, 150);
+  assert.equal(s.perDayToMatchAvg, 120); // (6000 - 4800 already spent or due) / 10
 });
 
 test('a finished month reports what happened, not a projection', () => {
-  const s = buildSavings({ income: 4000, total: 3000, finish: 9999, runRate: 9999, remainingDays: 0, pastTrend: [], prevIncome: 8000 });
+  const s = buildSavings({ income: 4000, total: 3000, finish: 9999, projection: 9999, remainingDays: 0, pastTrend: [], prevIncome: 8000 });
   assert.equal(s.projectedRate, s.rate);
   assert.equal(s.stillToSpend, 0);
 });
@@ -80,6 +80,43 @@ test('analyze copes with no data, one day and month ends', () => {
     assert.equal(m.savings.rate, 50);
     assert.equal(m.bridge.same.end, m.total);
   }
+});
+
+const bill = (payee, amount, occurrences, extra = {}) =>
+  ({ payee, amount: String(amount), to_base: amount, category_id: 1, is_income: false, exclude_from_totals: false, occurrences, ...extra });
+
+test('only recurring bills without a payment are still due', () => {
+  const raw = [
+    bill('Rent', 2000, { '2026-03-01': [{ date: '2026-03-01' }] }),
+    bill('Gym', 40, { '2026-02-25': [], '2026-03-04': [], '2026-03-18': [], '2026-04-01': [] }),
+    bill('Hydro', 90, { '2026-03-12': [{ date: '2026-03-12' }] }),
+    bill('Salary', -4000, { '2026-03-31': [] }, { is_income: true }),
+    bill('Transfer', 500, { '2026-03-20': [] }, { exclude_from_totals: true }),
+  ];
+  const due = buildRecurring(raw, new Date(2026, 2, 10));
+  assert.deepEqual(due.items.map(i => `${i.payee} ${i.day}`), ['Gym 4', 'Hydro 12', 'Gym 18']); // overdue counts; Hydro was unpaid on the 10th
+  assert.equal(due.total, 170);
+  assert.equal(buildRecurring(raw, new Date(2026, 2, 31)).total, 0);
+  assert.equal(buildRecurring(null, new Date(2026, 2, 10)), null);
+});
+
+test('month-end projection is spending so far plus unpaid bills, nothing else', () => {
+  const own = [tx('2026-03-01', 2000, 'Rent'), tx('2026-03-05', 100)];
+  const recurring = [bill('Rent', 2000, { '2026-03-01': [{ date: '2026-03-01' }] }), bill('Gym', 40, { '2026-03-18': [] })];
+  const m = analyze({ date: new Date(2026, 2, 10), currentTxns: own, previousTxns: [], fullTxns: own, historyTxns: own, recurring });
+  assert.equal(m.projection, 2140);
+  assert.deepEqual([17, 18, 31].map(d => m.projectionPoints.find(p => p.x === d).y), [2100, 2140, 2140]);
+});
+
+test('refunds reduce spending everywhere', () => {
+  const own = [tx('2026-03-02', 100, 'Shopping'), tx('2026-03-05', -30, 'Shopping'), pay('2026-03-06', 200)];
+  const m = analyze({ date: new Date(2026, 2, 10), currentTxns: own, previousTxns: own.map(t => ({ ...t, date: t.date.replace('-03-', '-02-') })), fullTxns: own, historyTxns: own });
+  assert.equal(m.total, 70);
+  assert.equal(m.prevTotal, 70);
+  assert.equal(m.categories.find(c => c.name === 'Shopping').now, 70);
+  assert.equal(m.trend.at(-1).spending, 70);
+  assert.equal(m.calendar.total, 70);
+  assert.equal(m.savings.rate, 65);
 });
 
 test('ribbon splits where the lines cross', () => {

@@ -3,7 +3,7 @@
 // Numbers come from the model; nothing is calculated here.
 
 import { esc } from '../lib/util.js';
-import { wholeMoney as whole, pct } from '../lib/format.js';
+import { money, wholeMoney as whole, pct } from '../lib/format.js';
 
 const good = s => `<b class="tone-good">${s}</b>`;
 const bad = s => `<b class="tone-bad">${s}</b>`;
@@ -35,9 +35,13 @@ export function paceStory(m) {
     : `${bad(`${whole(m.delta)} more than last month`)} at the same point (${lastPoint(m)}).`;
   if (m.roomPerDay == null) return lead;
   const days = `${m.remainingDays} day${m.remainingDays === 1 ? '' : 's'}`;
-  return m.roomPerDay > 0
-    ? `${lead} You can spend up to <b>${whole(m.roomPerDay)} a day</b> for the last ${days} and still finish below ${m.prevMonth.name}.`
-    : `${lead} You have already passed ${m.prevMonth.name}'s full total, with ${days} left.`;
+  const due = m.bills?.total > 0;
+  if (m.roomPerDay > 0) {
+    return `${lead} ${due ? `After ${whole(m.bills.total)} of bills still due, you` : 'You'} can spend up to <b>${whole(m.roomPerDay)} a day</b> for the last ${days} and still finish below ${m.prevMonth.name}.`;
+  }
+  return m.total > m.prevTotal
+    ? `${lead} You have already passed ${m.prevMonth.name}'s full total, with ${days} left.`
+    : `${lead} The ${whole(m.bills?.total || 0)} of bills still due will take you past ${m.prevMonth.name}'s full total.`;
 }
 
 const DAY = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
@@ -65,7 +69,7 @@ export function savingsStory(m) {
   const vs = Math.abs(s.vsAvg) < 1 ? 'in line with'
     : s.vsAvg > 0 ? `${good(`${Math.abs(s.vsAvg).toFixed(0)} points above`)}` : `${bad(`${Math.abs(s.vsAvg).toFixed(0)} points below`)}`;
   const tail = s.vsAvg >= -1 || s.perDayToMatchAvg == null ? ''
-    : s.perDayToMatchAvg > 0 ? ` Keeping to <b>${whole(s.perDayToMatchAvg)} a day</b> would bring you back to average.`
+    : s.perDayToMatchAvg > 0 ? ` Keeping to <b>${whole(s.perDayToMatchAvg)} a day</b>${m.bills?.total > 0 ? ' on top of bills due' : ''} would bring you back to average.`
     : ' The average is out of reach this month even with no more spending.';
   return `${lead}, ${vs} your ${s.avgMonths}-month average of ${pct(s.avgRate, 0)}.${tail}`;
 }
@@ -90,6 +94,23 @@ export function budgetStory(m) {
       : `Every line is within budget, but spending is ${bad(`${whole(b.aheadOfPace)} ahead of an even pace`)}.`;
   }
   return `${bad(`${over.length} of ${b.itemCount} lines ${over.length === 1 ? 'is' : 'are'} over budget`)}, led by <b>${esc(over[0].name)}</b> at ${whole(over[0].remaining)} over.`;
+}
+
+/** What the month-end projection adds to spending so far. */
+export function billsStory(m) {
+  if (!m.remainingDays) return 'the month is complete';
+  if (!m.bills) return 'recurring items could not be loaded';
+  const { items, total } = m.bills;
+  if (!items.length) return 'no recurring bills left to pay';
+  return `includes <b>${money(total)}</b> in ${items.length} unpaid bill${items.length === 1 ? '' : 's'}`;
+}
+
+/** The unpaid bills by name, the first few at least. */
+export function billsList(m, max = 3) {
+  const items = m.bills?.items || [];
+  const names = items.slice(0, max).map(i => `${esc(i.payee)} ${whole(i.amount)}`);
+  if (items.length > max) names.push(`${items.length - max} more`);
+  return names.join(', ');
 }
 
 export const speak = plain;

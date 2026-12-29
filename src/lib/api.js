@@ -134,5 +134,9 @@ export function fetchBudgets(startDate, endDate) {
     .catch(() => null);
 }
 
+/** Recurring items for one month, with the payments already matched to them. */
+export const fetchRecurring = (startDate, endDate) =>
+  getJSONSafe(`/api/recurring?${qs({ start_date: startDate, end_date: endDate })}`);
+
 export const fetchAssets = () => getJSONSafe('/api/assets');
 export const fetchPlaidAccounts = () => getJSONSafe('/api/plaid_accounts');

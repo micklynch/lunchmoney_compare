@@ -20,7 +20,7 @@ export function renderSavings(m) {
   setHTML(byId('save-note'), !m.hasHistory || s.projectedRate == null || !m.remainingDays ? ''
     : (s.basis === 'typical'
       ? `The projection adds ${money(s.stillToSpend)}, the median your last ${m.pastMonths.length} months spent from this point on,`
-      : `The projection assumes you keep spending ${money(m.dailyAvg)} a day`) +
+      : `The projection counts only the ${money(s.stillToSpend)} of bills still due`) +
       (s.incomeStillDue > 0.005
         ? ` and expects ${money(s.projectedIncome)} of income, your typical month (${money(s.incomeStillDue)} still to arrive).`
         : ` and expects no more income.`));

@@ -133,6 +133,7 @@ check('deep history arrives within 60s', fullReady, `${coldMs}ms total`);
 check('spend KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-spend')), t('kpi-spend'));
 check('benchmark KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-bench')), t('kpi-bench'));
 check('projection KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-proj')), t('kpi-proj'));
+check('projection says what it adds', /unpaid bill|no recurring bills left/.test(t('kpi-proj-sub')), t('kpi-proj-sub'));
 check('status strip populated', t('strip-inline').length > 20, t('strip-inline').slice(0, 80));
 check('headline states the comparison', /than at this point last month|same pace/.test(t('headline')), t('headline'));
 check('KPI graphics drawn', d.querySelectorAll('#kpi-spend-viz .pair-row').length === 2

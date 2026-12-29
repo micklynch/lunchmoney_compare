@@ -66,7 +66,7 @@ function meter(spent, budget, pace, t) {
  */
 function bullet(r, last) {
   const span = Math.max(r.budget, r.spent, last) || 1;
-  const at = v => ((v / span) * 100).toFixed(1);
+  const at = v => ((Math.max(0, v) / span) * 100).toFixed(1);
   const cls = r.over ? 'bad' : r.spent > r.expected ? 'warn' : 'ok';
   return `<span class="bullet-row" title="${money(r.spent)} of ${money(r.budget)} · last month ${money(last)}">
     <span class="br-track" style="width:${at(r.budget)}%"></span>

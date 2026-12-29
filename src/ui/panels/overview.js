@@ -8,7 +8,7 @@ import {
   MONTH_SHORT, MONTH_LONG,
 } from '../../lib/format.js';
 import { clamp } from '../../lib/util.js';
-import { headline } from '../story.js';
+import { headline, billsStory } from '../story.js';
 
 const CHIPS = {
   up: '▲', dn: '▼', flat: '–',
@@ -58,9 +58,12 @@ export function renderOverview(m) {
 
   /* 3 — projection: spent, still to come, and the marks to beat */
   setNum(byId('kpi-proj'), m.projection, money);
-  setHTML(byId('kpi-proj-delta'), chip(m.projectionVsPrevPct, m.projectionVsPrev));
-  byId('kpi-proj-sub').innerHTML = m.remainingDays
-    ? `if you keep spending <b>${money(m.dailyAvg)}</b> a day` : 'the month is complete';
+  // Everyday spending is not in this figure, so coming in under is no achievement
+  // yet. Going over on bills alone is worth flagging.
+  const over = v => (v > 0.005 ? 'bad' : 'flat');
+  setHTML(byId('kpi-proj-delta'), chip(m.projectionVsPrevPct, m.projectionVsPrev, over(m.projectionVsPrev)));
+  byId('kpi-proj-sub').innerHTML = billsStory(m);
+  byId('kpi-proj-sub').title = (m.bills?.items || []).map(i => `${i.date}  ${i.payee}  ${money(i.amount)}`).join('\n');
   const budget = m.budget ? m.budget.total.budget : null;
   const far = Math.max(m.projection, m.prevTotal, budget || 0, 1) * 1.04;
   const at = v => clamp((v / far) * 100, 0, 100).toFixed(1);
@@ -70,9 +73,9 @@ export function renderOverview(m) {
       <div class="bl-key"><span><i class="bl-mark"></i>${esc(m.prevMonth.name)} ${compactMoney(m.prevTotal)}</span>${budget
         ? `<span><i class="bl-mark dashed"></i>budget ${compactMoney(budget)}</span>` : ''}</div>
     </div>`);
-  setHTML(byId('kpi-proj-vs'), vsRow(`vs all of ${m.prevMonth.name}`, signedMoney(m.projectionVsPrev), tone(m.projectionVsPrev)) +
+  setHTML(byId('kpi-proj-vs'), vsRow(`vs all of ${m.prevMonth.name}`, signedMoney(m.projectionVsPrev), over(m.projectionVsPrev)) +
     (m.typicalFinish != null && m.remainingDays ? vsRow('typical finish', money(m.typicalFinish))
-      : budget ? vsRow('vs budget', signedMoney(m.projectionVsBudget), tone(m.projectionVsBudget))
+      : budget ? vsRow('vs budget', signedMoney(m.projectionVsBudget), over(m.projectionVsBudget))
       : vsRow('month elapsed', pct(m.progress, 0))));
 
   /* 4 — savings rate, where it stands and where it is heading */
@@ -90,7 +93,7 @@ export function renderOverview(m) {
   byId('kpi-save-sub').innerHTML = !m.hasHistory ? 'loading history…'
     : s.projectedRate == null ? 'no income recorded yet'
     : !m.remainingDays ? `<b>${signedMoney(s.projectedSaved)}</b> of ${money(s.projectedIncome)} income`
-    : `<b>${signedMoney(s.projectedSaved)}</b> if the rest of the month is ${s.basis === 'typical' ? 'typical' : 'the same'}`;
+    : `<b>${signedMoney(s.projectedSaved)}</b> ${s.basis === 'typical' ? 'if the rest of the month is typical' : 'after bills still due'}`;
   setHTML(byId('kpi-save-vs'), vsRow('savings rate so far', pct(s.rate, 1), s.rate == null ? 'flat' : s.rate >= 0 ? 'good' : 'bad') +
     vsRow(s.avgMonths ? `${s.avgMonths}-month average` : 'average', pct(s.avgRate, 1)));
 
@@ -113,9 +116,8 @@ export function renderOverview(m) {
   }
 }
 
-function chip(deltaPct, deltaRaw, polarity = 'spend') {
-  const t = tone(deltaRaw, polarity);
-  const flat = t === 'flat';
+function chip(deltaPct, deltaRaw, t = tone(deltaRaw, 'spend')) {
+  const flat = Math.abs(deltaRaw) < 0.005;
   return `<span class="chip-delta tone-${t}">${flat ? CHIPS.flat : deltaRaw >= 0 ? CHIPS.up : CHIPS.dn}<b>${flat ? '0.0%' : signedPct(deltaPct, 1)}</b></span>`;
 }
 
@@ -123,7 +125,7 @@ const vsRow = (label, value, t = 'flat') => `<span class="kvs-row"><i>${esc(labe
   <b class="num ${t === 'flat' ? '' : `tone-${t}`}">${value}</b></span>`;
 
 const pairRow = (name, v, most, cls) => `<span class="pair-row"><i>${esc(name)}</i>
-  <span><b class="${cls}" style="width:${((v / most) * 100).toFixed(1)}%"></b></span></span>`;
+  <span><b class="${cls}" style="width:${((Math.max(0, v) / most) * 100).toFixed(1)}%"></b></span></span>`;
 
 /** So far → projected on one line, with the average as the mark to beat. */
 function rateScale(s) {

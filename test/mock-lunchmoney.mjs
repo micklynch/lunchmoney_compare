@@ -43,6 +43,7 @@ const FIXED = [
   ['Insurance', 185, 12, 185, 'Umbrella Mutual'],
   ['Phone & Internet', 145, 18, 141, 'Telco'],
   ['Subscriptions', 60, 21, 54, 'Streaming Bundle'],
+  ['Property Tax', 310, 30, 310, 'City Hall'],
 ];
 
 function generate(now) {
@@ -62,7 +63,7 @@ function generate(now) {
     const r = rng(y * 100 + m);
     const season = m === 11 ? 1.25 : m === 6 ? 1.12 : 1;
 
-    for (const [cat, , day, amt, payee] of FIXED) push(iso(y, m, day), amt * (0.97 + r() * 0.06), payee, cat);
+    for (const [cat, , day, amt, payee] of FIXED) push(iso(y, m, Math.min(day, days)), amt * (0.97 + r() * 0.06), payee, cat);
     for (const [cat, , n, amt, payees] of EVERYDAY) {
       const count = Math.max(1, Math.round(n * (0.75 + r() * 0.5)));
       for (let i = 0; i < count; i++) {
@@ -73,6 +74,8 @@ function generate(now) {
       }
     }
     if (r() < 0.3) push(iso(y, m, 6 + Math.floor(r() * 18)), 480 + r() * 1400, 'Sunny Airlines', 'Travel');
+
+    push(iso(y, m, 11), -(40 + r() * 60), 'Everything Store', 'Shopping'); // a return
 
     const raise = 1 + (MONTHS - back) * 0.004;
     const income = { is_income: true };
@@ -103,6 +106,25 @@ app.get('/v1/budgets', (req, res) => {
     exclude_from_budget: false, archived: false,
     data: { [key]: { budget_amount: budget, budget_to_base: budget } },
   })));
+});
+
+app.get('/v1/recurring_items', (req, res) => {
+  const [y, m] = String(req.query.start_date).split('-').map(Number);
+  const month = `${y}-${pad(m)}`;
+  const days = new Date(y, m, 0).getDate();
+  const item = (id, payee, amount, day, category_id, is_income = false) => {
+    const paid = all.filter(t => t.payee === payee && t.date.startsWith(month) && Number(t.date.slice(8)) === day);
+    const due = `${month}-${pad(day)}`;
+    return {
+      id, payee, amount: amount.toFixed(4), to_base: amount, currency: 'cad', category_id, is_income,
+      exclude_from_totals: false, granularity: 'month', quantity: 1, occurrences: { [due]: paid },
+      transactions_within_range: paid, missing_dates_within_range: paid.length ? [] : [due],
+    };
+  };
+  res.json([
+    ...FIXED.map(([, , day, amount, payee], i) => item(i + 1, payee, amount, Math.min(day, days), i + 1)),
+    item(99, 'Employer Inc', -3900, days, null, true),
+  ]);
 });
 
 app.get('/v1/assets', (_req, res) => res.json({

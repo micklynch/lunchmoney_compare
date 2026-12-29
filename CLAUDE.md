@@ -51,15 +51,15 @@ server.js             Express proxy to the Lunchmoney API (needs the LM_* keys)
 
 ### API proxy endpoints
 
-`/api/transactions`, `/api/assets`, `/api/plaid_accounts`, `/api/budgets` (transactions and budgets take `start_date`/`end_date`).
+`/api/transactions`, `/api/assets`, `/api/plaid_accounts`, `/api/budgets`, `/api/recurring` (transactions, budgets and recurring take `start_date`/`end_date`).
 
 ### Data loading — two phases
 
-**Phase 1 (fast, ~0.5 s):** current month to date, full previous month, budgets, assets, plaid — in parallel. This alone is enough to render the KPIs, pace chart, budget, categories and transactions, i.e. the entire month-over-month story.
+**Phase 1 (fast, ~0.5 s):** current month to date, full previous month, budgets, recurring items, assets, plaid — in parallel. This alone is enough to render the KPIs, pace chart, budget, categories and transactions, i.e. the entire month-over-month story.
 
 **Phase 2 (deep history):** a rolling `HISTORY_MONTHS` (36) window **anchored on today, not the reference date**. Because its URL never changes as the user steps through months, it is a client cache hit after the first visit and feeds the calendar, savings, trend and net-worth panels, the grey context in the pace chart and the overview's projections. `renderHistoryPhase()` re-renders those. Until it lands `model.hasHistory` is false and the savings projection is held back rather than shown and then revised.
 
-Budgets / assets / plaid degrade to null on failure; a failure renders a banner, never destroys the shell.
+Budgets / recurring / assets / plaid degrade to null on failure; a failure renders a banner, never destroys the shell.
 
 ### The Lunchmoney API (read before touching `server.js`)
 
@@ -72,10 +72,11 @@ Budgets / assets / plaid degrade to null on failure; a failure renders a banner,
 
 - **`compute.js` is the single source of truth.** Panels never do arithmetic; they render the model it returns.
 - **Same-period comparison is one function.** `equivalentDay(elapsed, daysCur, daysPrev)` picks the calendar day of the previous month that lines up proportionally (day 15 of a 30-day month → day 16 of a 31-day month). Every "versus last month" figure — the KPI benchmark, category deltas, budget rows, the day-normalised pace curve — derives from it.
-- **Aggregate on `to_base`, not `amount`**, so multi-currency accounts stay comparable; take spend as an absolute value so the API's income sign convention does not matter.
+- **Aggregate on `to_base`, not `amount`**, so multi-currency accounts stay comparable.
+- **Refunds reduce spending.** The API returns debits as positive and credits as negative, so sum the signed amount; never `Math.abs` a spending transaction. Running totals can therefore step down. Income is still taken as an absolute value.
 - **Budget spend-to-date is computed from the transactions we already hold**, not from the API's `spending_to_base` (which reports the whole month for any month already in the past). One source of truth means the budget meter always agrees with the headline numbers.
-- **The projection is a run-rate.** Do not reintroduce `spent + budget remaining` — that always collapses to the budget total and says nothing. The budget is a *target* shown alongside the projection, not an input to it.
-- **The savings projection is a typical finish, not the run-rate.** `typicalFinish()` adds the median of what recent months went on to spend from this same point. The run-rate is thrown out by thousands when a mortgage lands early or late, which makes a savings rate meaningless. Show it labelled ("typical finish", "if the rest of the month is typical") so it is never confused with the run-rate.
+- **The month-end projection is spent so far plus unpaid recurring bills, and nothing else.** No run-rate, no everyday spending, no `spent + budget remaining`. `buildRecurring()` reads Lunchmoney's `recurring_items` and counts each occurrence this month with no matched payment by the reference date, overdue ones included. The budget is a *target* shown alongside it, not an input.
+- **The savings projection is a typical finish, not the month-end projection.** `typicalFinish()` adds the median of what recent months went on to spend from this same point. Bills alone leave out everyday spending, which would promise far too high a savings rate early in the month. Show it labelled ("typical finish", "if the rest of the month is typical") so the two are never confused.
 - **Charts are SVG strings styled by CSS classes** (`.v-cur`, `.v-prior`, …) that read the design tokens, so a theme flip needs no redraw. `plot(id, build, data, label)` calls `build(data, width, height)` at the real pixel width and again on resize.
 - **One thing per chart wears the accent; the rest is grey context.** Label lines where they end rather than in a legend. Green and red always come with a sign or a direction as well, since they are hard to tell apart for colour-blind readers.
 - **Every chart has a takeaway sentence** in `story.js`, which is also its `aria-label`. If a chart needs two sentences to say what it shows, it is probably two charts.

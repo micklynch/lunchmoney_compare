@@ -4,7 +4,7 @@
 import { byId, setHTML } from '../dom.js';
 import { plot, paceChart } from '../../lib/charts.js';
 import { money, signedMoney, signedPct, tone } from '../../lib/format.js';
-import { paceStory, speak } from '../story.js';
+import { paceStory, billsList, speak } from '../story.js';
 
 export function renderPace(m) {
   const story = paceStory(m);
@@ -28,11 +28,11 @@ export function renderPace(m) {
     <div class="readout">
       <span class="ro-lbl">room per remaining day</span>
       <span class="ro-val ${m.roomPerDay < 0 ? 'tone-bad' : ''}">${m.roomPerDay == null ? '—' : m.roomPerDay > 0 ? money(m.roomPerDay) : 'none'}</span>
-      <span class="ro-sub">${m.roomPerDay == null ? 'the month is complete' : `to stay under ${m.prevMonth.name}; you average ${money(m.dailyAvg)}`}</span>
+      <span class="ro-sub">${m.roomPerDay == null ? 'the month is complete' : `${m.bills?.total > 0 ? 'on top of bills due, ' : ''}to stay under ${m.prevMonth.name}; you average ${money(m.dailyAvg)}`}</span>
     </div>
     <div class="readout">
       <span class="ro-lbl">month-end estimate</span>
-      <span class="ro-val tone-${tone(m.projectionVsPrev)}">${money(m.projection)}</span>
-      <span class="ro-sub">${signedPct(m.projectionVsPrevPct, 1)} vs ${m.prevMonth.name} total of ${money(m.prevTotal)}${m.budget ? ` · ${signedMoney(m.projectionVsBudget)} vs budget` : ''}</span>
+      <span class="ro-val ${m.projectionVsPrev > 0.005 ? 'tone-bad' : ''}">${money(m.projection)}</span>
+      <span class="ro-sub">${signedPct(m.projectionVsPrevPct, 1)} vs ${m.prevMonth.name} total of ${money(m.prevTotal)}${billsList(m) ? ` · still due: ${billsList(m)}` : ''}</span>
     </div>`;
 }

@@ -38,6 +38,7 @@ const CACHE_TTL = {
   assets: 15 * 60 * 1000,
   plaid: 15 * 60 * 1000,
   budgets: 5 * 60 * 1000,
+  recurring: 5 * 60 * 1000,
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -185,6 +186,14 @@ app.get('/api/budgets', async (req, res) => {
     return res.status(400).json({ error: 'start_date and end_date required' });
   }
   await proxyLM(res, '/v1/budgets', { start_date, end_date }, CACHE_TTL.budgets);
+});
+
+app.get('/api/recurring', async (req, res) => {
+  const { start_date, end_date } = req.query;
+  if (!start_date || !end_date) {
+    return res.status(400).json({ error: 'start_date and end_date required' });
+  }
+  await proxyLM(res, '/v1/recurring_items', { start_date, end_date }, CACHE_TTL.recurring);
 });
 
 if (process.env.NODE_ENV === 'production') {

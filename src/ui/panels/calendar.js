@@ -38,13 +38,13 @@ export function renderCalendar(m) {
         <div class="cal-months">${months.map(l => `<span>${esc(l)}</span>`).join('')}</div>
         <div class="cal-grid">${cells}</div>
         <div class="cal-weeks">${cal.weekTotals.map((v, i) =>
-          `<span data-w="${esc(cal.days[i * 7].date)}" data-v="${v}"><i style="height:${((v / maxWeek) * 100).toFixed(1)}%"></i></span>`).join('')}</div>
+          `<span data-w="${esc(cal.days[i * 7].date)}" data-v="${v}"><i style="height:${((Math.max(0, v) / maxWeek) * 100).toFixed(1)}%"></i></span>`).join('')}</div>
       </div>
     </div>
     <div class="cal-side" title="median spend on each weekday">
       <span class="cal-side-hd">typical day</span>
       ${cal.byWeekday.map((v, i) => `<span class="cal-dow-row${v === maxDow ? ' top' : ''}">
-        <em>${DOW[i]}</em><i style="width:${((v / maxDow) * 56).toFixed(1)}%"></i><b class="num">${loading ? '' : compactMoney(v)}</b></span>`).join('')}
+        <em>${DOW[i]}</em><i style="width:${((Math.max(0, v) / maxDow) * 56).toFixed(1)}%"></i><b class="num">${loading ? '' : compactMoney(v)}</b></span>`).join('')}
     </div>`;
   // on narrow screens the grid scrolls; start at the most recent week
   const sc = host.querySelector('.cal-scroll');
@@ -80,7 +80,7 @@ export function bindCalendar() {
     } else {
       const count = Number(el.dataset.c);
       html = `<b>${when(el.dataset.d, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</b>
-        <span>${el.classList.contains('unknown') ? 'no data' : amount > 0 ? money(amount) : 'no spending'}</span>
+        <span>${el.classList.contains('unknown') ? 'no data' : amount ? `${money(amount)}${amount < 0 ? ' (refunded)' : ''}` : 'no spending'}</span>
         ${count ? `<span class="dim">${count} transaction${count === 1 ? '' : 's'}</span>` : ''}`;
     }
     const r = el.getBoundingClientRect();

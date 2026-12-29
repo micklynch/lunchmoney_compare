@@ -120,10 +120,11 @@ The benchmark KPI is deliberately explicit about whose number it is showing: the
 
 Correctness notes:
 
-* Amounts are aggregated from `to_base` (falling back to `amount`) so multi-currency accounts stay comparable, and spend is taken as an absolute value so the API's sign convention for income does not matter.
+* Amounts are aggregated from `to_base` (falling back to `amount`) so multi-currency accounts stay comparable, and income is taken as an absolute value so the API's sign convention for it does not matter.
 * Budget spend-to-date is computed from those same transactions rather than the API's `spending_to_base`, which reports the whole month for any month already in the past. One source of truth means the budget meter always agrees with the headline numbers.
-* The month-end projection is a plain run-rate. (`actual + budget remaining` is deliberately *not* used — it always collapses to the budget total and tells you nothing.) The budget is shown separately as the target the projection is measured against.
-* The projected savings rate does *not* use that run-rate, because one mortgage payment early or late in the month throws it out by thousands. It uses a *typical finish*: spent so far plus the median of what the last twelve months went on to spend from the same point. Income is the median of the last three full months, or what has already arrived if that is more.
+* The month-end projection is what you have spent so far plus the recurring bills Lunchmoney has not matched to a payment yet. It includes no everyday spending, so it is what the month costs if you buy nothing more. It depends on your bills being set up as recurring items in Lunchmoney.
+* Refunds reduce spending, as they do in `comparison.py`.
+* The projected savings rate does *not* use that figure, because leaving out everyday spending would make it far too high early in the month. It uses a *typical finish*: spent so far plus the median of what the last twelve months went on to spend from the same point. Income is the median of the last three full months, or what has already arrived if that is more.
 
 ### Script
 

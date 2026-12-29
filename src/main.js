@@ -5,7 +5,7 @@
 
 import './style.css';
 
-import { fetchTransactions, fetchBudgets, fetchAssets, fetchPlaidAccounts, invalidateAll } from './lib/api.js';
+import { fetchTransactions, fetchBudgets, fetchRecurring, fetchAssets, fetchPlaidAccounts, invalidateAll } from './lib/api.js';
 import {
   analyze, ymd, addDays, startOfMonth, endOfMonth, shiftMonths, daysInMonth,
 } from './lib/compute.js';
@@ -103,17 +103,18 @@ async function load(dateStr, { force = false } = {}) {
     /* ── phase 1: the month you are looking at ───────────────
        Small, fast requests that carry the whole month-over-month story:
        KPIs, pace, budget, categories, transactions. */
-    const [currentTxns, previousTxns, budgets, assets, plaid] = await Promise.all([
+    const [currentTxns, previousTxns, budgets, recurring, assets, plaid] = await Promise.all([
       fetchTransactions(ymd(curStart), ymd(addDays(date, 1))),
       fetchTransactions(ymd(prevStart), ymd(prevEnd)),
       fetchBudgets(ymd(curStart), ymd(curEnd)),
+      fetchRecurring(ymd(curStart), ymd(curEnd)),
       fetchAssets(),
       fetchPlaidAccounts(),
     ]);
 
     if (token.cancelled) return;
 
-    model = analyze({ date, currentTxns, previousTxns, fullTxns: currentTxns, historyTxns: [], budgets, assets, plaid });
+    model = analyze({ date, currentTxns, previousTxns, fullTxns: currentTxns, historyTxns: [], budgets, recurring, assets, plaid });
     model.historyMonths = { complete: false };
     lastLoad = Date.now();
     syncUrl();
@@ -134,6 +135,7 @@ async function load(dateStr, { force = false } = {}) {
       fullTxns: full.length ? full : currentTxns,
       historyTxns,
       budgets,
+      recurring,
       assets,
       plaid,
     });

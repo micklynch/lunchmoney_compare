@@ -176,22 +176,22 @@ export function ribbon(a, b, over, under) {
 
 export function paceChart(m, w, h) {
   const narrow = w < 560;
-  const L = 46, R = narrow ? 74 : 124, T = 30, B = 24;
+  const L = 46, R = narrow ? 80 : 144, T = 30, B = 24;
   const x1 = w - R, y1 = h - B;
   const last = m.month.days;
   const past = m.pastMonths.filter(p => !p.isPrev);
-  const ahead = m.future.length ? m.future : m.remainingDays > 0
-    ? [{ x: m.elapsed, y: m.total }, { x: last, y: m.projection }] : [];
+  const ahead = m.future.length ? m.future : m.projectionPoints;
   const finish = ahead.length ? ahead[ahead.length - 1].y : m.total;
 
   // Earlier months may run off the top: they are context, and one expensive
-  // month must not flatten the comparison this chart exists for. The same goes for
-  // an early run-rate, which a mortgage on the 1st can send into five figures.
-  const usual = m.typicalFinish ?? finish;
-  const core = Math.max(m.prevTotal, m.total, m.future.length ? finish : Math.min(finish, usual * 1.25), 1);
+  // month must not flatten the comparison this chart exists for.
+  // Refunds can pull a running total down, so look at the peaks, not the ends.
+  const lines = [...m.currentSeries.slice(0, m.elapsed), ...m.priorSeries, ...ahead.map(p => p.y)];
+  const core = Math.max(...lines, 1);
+  const low = Math.min(0, ...lines);
   const top = Math.min(core * 1.3, Math.max(core * 1.06, ...past.map(p => p.total)));
   const x = scale(1, last, L, x1);
-  const y = scale(0, top, y1, T);
+  const y = scale(low, top, y1, T);
   const xy = p => [x(clamp(p.x, 1, last)), y(p.y)];
 
   const cur = m.currentPoints;
@@ -200,7 +200,7 @@ export function paceChart(m, w, h) {
   const tx = x(m.elapsed);
 
   let s = `<defs><clipPath id="pace-clip"><rect x="${L}" y="${T}" width="${f(x1 - L)}" height="${f(y1 - T)}"/></clipPath></defs>`;
-  s += yGrid(ticks(0, top, 5), y, L, x1, compactMoney);
+  s += yGrid(ticks(low, top, 5), y, L, x1, compactMoney);
   const every = narrow ? 7 : 4;
   for (let d = 1; d <= last; d += every) s += text(x(d), h - 7, String(d), { anchor: 'middle' });
 
@@ -222,7 +222,7 @@ export function paceChart(m, w, h) {
 
   // name the lines where they end
   const ends = [{ y: y(m.prevTotal), cls: '', name: m.prevMonth.name, v: m.prevTotal }];
-  if (ahead.length) ends.push({ y: y(finish), cls: 'proj', name: m.future.length ? 'actual' : 'at this rate', v: finish });
+  if (ahead.length) ends.push({ y: y(finish), cls: 'proj', name: m.future.length ? 'actual' : narrow ? 'with bills' : 'with bills due', v: finish });
   else ends.push({ y: y(m.total), cls: 'cur', name: m.month.name, v: m.total });
   for (const e of spread(ends, narrow ? 28 : 15, T + 4, y1 - 4)) {
     s += narrow
@@ -240,7 +240,7 @@ export function paceChart(m, w, h) {
       x0: px - step / 2, x1: px + step / 2, rule: f(px), top: T, bottom: y1, tipX: px, tipY: Math.max(T, Math.min(y(now), y(was))),
       dots: [{ x: px, y: y(was), cls: 'prior' }, { x: px, y: y(now), cls: d <= m.elapsed ? 'cur' : 'proj' }].filter(k => k.y >= T - 1),
       html: `<b>day ${d}</b>
-        <span>${esc(m.month.name)}${d <= m.elapsed ? '' : m.future.length ? ' (actual)' : ' at this rate'} ${money(now)}</span>
+        <span>${esc(m.month.name)}${d <= m.elapsed ? '' : m.future.length ? ' (actual)' : ' with bills due'} ${money(now)}</span>
         <span>${esc(m.prevMonth.name)} ${money(was)}</span>
         <span class="tone-${now <= was ? 'good' : 'bad'}">${signedMoney(now - was)}</span>`,
     };
