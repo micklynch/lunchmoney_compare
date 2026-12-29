@@ -4,7 +4,7 @@
 // and reused by every panel.
 // ───────────────────────────────────────────────────────────────
 
-import { clamp, num, round2, sum, groupBy, HISTORY_MONTHS, CALENDAR_WEEKS } from './util.js';
+import { clamp, num, round2, sum, median, groupBy, HISTORY_MONTHS, CALENDAR_WEEKS } from './util.js';
 import { MONTH_SHORT, MONTH_LONG } from './format.js';
 
 /* ── date helpers ───────────────────────────────────────────── */
@@ -39,6 +39,7 @@ export function monthMeta(d) {
     month: d.getMonth(),
     key: monthKey(d),
     days,
+    name: MONTH_SHORT[d.getMonth()],
     short: `${MONTH_SHORT[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`,
     long: `${MONTH_LONG[d.getMonth()]} ${d.getFullYear()}`,
   };
@@ -112,6 +113,10 @@ function cumulativeByDay(spendTxns, days) {
 
 const toPoints = (values, xFn) => values.map((y, i) => ({ x: xFn(i), y }));
 
+/** Another month's cumulative series on this month's days, via `equivalentDay`. */
+const alignTo = (series, days) =>
+  Array.from({ length: days }, (_, i) => ({ x: i + 1, y: series[equivalentDay(i + 1, days, series.length) - 1] }));
+
 /* ── spend calendar (GitHub-style intensity grid) ─────────────────── */
 
 /**
@@ -171,7 +176,7 @@ export function buildCalendar(historyTxns, endDate) {
 
     let level = 0;
     if (!known) level = -1;
-    else if (amount > 0) level = Math.min(4, levels.findIndex(th => amount > th) + 2);
+    else if (amount > 0) level = 1 + levels.filter(th => amount > th).length;
 
     days.push({
       date: ymd(date),
@@ -200,7 +205,23 @@ export function buildCalendar(historyTxns, endDate) {
     monthLabels.push({ week: day.week, label: MONTH_SHORT[day.month] + (day.month === 0 ? ` '${String(day.year).slice(2)}` : '') });
   }
 
+  // weekly totals and the typical (median) spend per weekday. The median keeps a
+  // mortgage that happened to land on a Tuesday from making Tuesdays look costly.
+  const known = days.filter(d => d && d.level >= 0);
+  const weekTotals = new Array(weeks).fill(0);
+  for (const d of known) weekTotals[d.week] = round2(weekTotals[d.week] + d.amount);
+  const byWeekday = Array.from({ length: 7 }, (_, dow) =>
+    round2(median(known.filter(d => d.dow === dow).map(d => d.amount))));
+  const spendDays = known.filter(d => d.level > 0);
+  const calTotal = round2(sum(known, d => d.amount));
+
   return {
+    weekTotals,
+    byWeekday,
+    knownDays: known.length,
+    quietDays: known.length - spendDays.length,
+    total: calTotal,
+    perSpendDay: spendDays.length ? round2(calTotal / spendDays.length) : 0,
     days,
     weeks,
     monthLabels,
@@ -341,12 +362,129 @@ export function buildNetWorth(assetsRes, plaidRes, trend) {
     current,
     count,
     buckets,
+    yearDelta: round2(current - values[Math.max(0, n - 13)]),
+    yearSpan: Math.min(12, n - 1),
     delta: n > 1 ? round2(values[n - 1] - values[n - 2]) : 0,
     deltaPct: hasDelta ? ((values[n - 1] - values[n - 2]) / Math.abs(values[n - 2])) * 100 : 0,
     partial: n < 2, // history not loaded yet
     min: round2(Math.min(...values)),
     max: round2(Math.max(...values)),
   };
+}
+
+/* ── earlier months, lined up with this one ─────────────────── */
+
+/**
+ * The complete months before the reference month (up to `count`), each reduced
+ * to a cumulative curve stretched onto this month's length, plus what had been
+ * spent by the equivalent day. This is the grey context behind the pace chart.
+ */
+export function buildPastMonths(historyTxns, cur, elapsed, count = 12) {
+  const byMonth = groupBy(
+    (Array.isArray(historyTxns) ? historyTxns : []).filter(t => !t.is_income && !t.exclude_from_totals),
+    t => String(t.date).slice(0, 7)
+  );
+  const out = [];
+  for (let back = 1; back <= count; back++) {
+    const meta = monthMeta(new Date(cur.year, cur.month - back, 1));
+    const list = byMonth.get(meta.key);
+    if (!list) continue;
+    const series = cumulativeByDay(normalise(list), meta.days);
+    out.push({
+      key: meta.key,
+      short: meta.short,
+      isPrev: back === 1,
+      atPoint: series[equivalentDay(elapsed, cur.days, meta.days) - 1],
+      total: series[meta.days - 1],
+      points: alignTo(series, cur.days),
+    });
+  }
+  return out;
+}
+
+/* ── savings rate, now and projected ───────────────────────── */
+
+const MIN_HISTORY = 3;
+
+/**
+ * Where the month ends if the rest of it is typical: spent so far, plus the
+ * median of what recent months went on to spend from this same point.
+ *
+ * The run-rate cannot do this job. A mortgage paid on the 1st makes it read far
+ * too high for weeks, and one due on the 29th makes it read far too low, which
+ * turns a savings rate into nonsense. Null when there is too little history.
+ */
+export function typicalFinish(total, pastMonths) {
+  if (pastMonths.length < MIN_HISTORY) return null;
+  return round2(total + median(pastMonths.map(p => p.total - p.atPoint)));
+}
+
+/**
+ * The rate so far is misleading mid-month too: it drops whenever a paycheque
+ * has not landed yet. So the projection pairs the typical finish (or the
+ * run-rate, for a new account) with the income a typical month brings in: the
+ * median of the last three complete months, or what has arrived if that is more.
+ */
+export function buildSavings({ income, total, finish, runRate, remainingDays, pastTrend, prevIncome }) {
+  const recent = pastTrend.slice(-3).map(m => m.income).filter(v => v > 0);
+  const typicalIncome = recent.length ? round2(median(recent)) : prevIncome;
+  const projectedIncome = remainingDays > 0 ? Math.max(income, typicalIncome) : income;
+  const projectedSpend = remainingDays > 0 ? finish ?? runRate : total;
+  const rateOf = (inc, sp) => (inc > 0 ? ((inc - sp) / inc) * 100 : null);
+
+  const year = pastTrend.slice(-12);
+  const avgRate = year.length ? rateOf(sum(year, m => m.income), sum(year, m => m.spending)) : null;
+  const projectedRate = rateOf(projectedIncome, projectedSpend);
+  const matchRoom = avgRate == null ? null : projectedIncome * (1 - avgRate / 100) - total;
+
+  return {
+    rate: rateOf(income, total),
+    projectedRate,
+    basis: finish == null ? 'run-rate' : 'typical',
+    projectedSpend: round2(projectedSpend),
+    projectedIncome: round2(projectedIncome),
+    incomeStillDue: round2(projectedIncome - income),
+    stillToSpend: round2(projectedSpend - total),
+    projectedSaved: round2(projectedIncome - projectedSpend),
+    avgRate,
+    avgMonths: year.length,
+    vsAvg: avgRate == null || projectedRate == null ? null : projectedRate - avgRate,
+    /** daily spend from here that would land exactly on the average rate */
+    perDayToMatchAvg: matchRoom == null || remainingDays <= 0 ? null : round2(matchRoom / remainingDays),
+  };
+}
+
+/* ── the bridge: last month → this month, driver by driver ──── */
+
+/**
+ * A waterfall from last month's figure to this month's. Increases first, then
+ * decreases, largest first, with the small movers folded into one line. The
+ * steps always sum to the difference between the two totals.
+ */
+export function buildBridge(categories, basis = 'same', maxDrivers = 7) {
+  const field = basis === 'same' ? 'delta' : 'fullDelta';
+  const base = basis === 'same' ? 'same' : 'full';
+  const start = round2(sum(categories, c => c[base]));
+  const end = round2(sum(categories, c => c.now));
+  const moved = categories
+    .map(c => ({ name: c.name, delta: c[field] }))
+    .filter(c => Math.abs(c.delta) > 0.005)
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+  const keep = moved.length <= maxDrivers + 1 ? moved.length : maxDrivers;
+  const top = moved.slice(0, keep);
+  const rest = moved.slice(keep);
+  const up = top.filter(d => d.delta > 0);
+  const down = top.filter(d => d.delta < 0);
+
+  let run = start;
+  const steps = [...up, ...down].map(d => {
+    const from = run;
+    run = round2(run + d.delta);
+    return { ...d, from, to: run };
+  });
+  if (rest.length) steps.push({ name: `${rest.length} smaller changes`, isRest: true, delta: round2(end - run), from: run, to: end });
+  return { start, end, delta: round2(end - start), steps, topUp: up[0] || null, topDown: down[0] || null };
 }
 
 /* ── the big one ────────────────────────────────────────────── */
@@ -395,7 +533,6 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
   /* ── pacing ────────────────────────────────────────────── */
   const dailyAvg = elapsed > 0 ? total / elapsed : 0;
   const runRate = round2(dailyAvg * cur.days);
-  const paceLineSeries = Array.from({ length: cur.days }, (_, i) => round2((prevTotal * (i + 1)) / cur.days));
 
   /* ── budgets ───────────────────────────────────────────── */
   const prevCatTotals = new Map();
@@ -447,7 +584,6 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     };
   });
   categories.sort((a, b) => b.now - a.now || b.same - a.same);
-  const maxCat = categories.reduce((m, c) => Math.max(m, c.now, c.same), 0) || 1;
 
   /* ── monthly trend over the long history window ─────────── */
   const N = HISTORY_MONTHS - 1; // index of the reference month within the window
@@ -498,8 +634,26 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     m.ma3 = round2(sum(w) / w.length);
   });
 
+  /* ── context from earlier months ────────────────────────── */
+  const pastMonths = buildPastMonths(historyTxns, cur, elapsed);
+  const pastTrend = trend.slice(0, -1);
+  const finish = typicalFinish(total, pastMonths);
+  const savings = buildSavings({
+    income, total, finish, runRate, remainingDays, pastTrend,
+    prevIncome: round2(sum(allPrev, incomeOf)),
+  });
+  // the month in progress is charted where it is heading, not where it is
+  const live = trend[trend.length - 1];
+  live.projSpending = savings.projectedSpend;
+  live.projIncome = savings.projectedIncome;
+  live.projRate = savings.projectedRate;
+
   /* ── spend calendar ─────────────────────────────────────── */
   const calendar = buildCalendar(historyTxns, date);
+  const quietIn = (meta, upTo) =>
+    calendar.days.filter(d => d && d.level === 0 && d.year === meta.year && d.month === meta.month && d.d <= upTo).length;
+  calendar.quietThisMonth = quietIn(cur, elapsed);
+  calendar.quietLastMonth = quietIn(prev, eqDay);
 
   /* ── transactions ──────────────────────────────────────── */
   const allFull = normalise(fullTxns);
@@ -557,7 +711,6 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     deltaPct,
 
     dailyAvg: round2(dailyAvg),
-    projectedPerDay: remainingDays > 0 ? round2((projection - total) / remainingDays) : 0,
     runRate,
     projection,
     projectionBasis,
@@ -566,15 +719,24 @@ export function analyze({ date, currentTxns, previousTxns, fullTxns, historyTxns
     projectionVsBudget: budget ? round2(projection - budget.total.budget) : null,
     unbudgetedSpend: unbudgeted,
 
-    paceSeries: paceLineSeries,
+    /** what can be spent per remaining day before passing last month's total */
+    roomPerDay: remainingDays > 0 ? round2((prevTotal - total) / remainingDays) : null,
+
+    savings,
+    typicalFinish: finish,
+    /** false until the deep history has landed; projections wait for it */
+    hasHistory: Array.isArray(historyTxns) && historyTxns.length > 0,
+    pastMonths,
+    /** how many of those months had spent less than this one by now */
+    cheaperMonths: pastMonths.filter(p => p.atPoint < total).length,
+    bridge: { same: buildBridge(categories, 'same'), full: buildBridge(categories, 'full') },
     currentSeries,
     priorSeries: prevSeries,
-    priorNormalized: toPoints(prevSeries, i => (i + 1) * (cur.days / prev.days)),
+    priorNormalized: alignTo(prevSeries, cur.days),
     currentPoints: toPoints(currentSeries.slice(0, elapsed), i => i + 1),
     future,
 
     categories,
-    maxCat,
     budget,
     trend,
     calendar,

@@ -7,7 +7,6 @@
 <meta name="description" content="Personal spending dashboard — month-over-month pace, budget tracking and cash flow, powered by Lunchmoney.">
 <title>spend · dashboard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237b6cff'/%3E%3Cpath d='M9 21l4-7 3 4 3-8 4 11' fill='none' stroke='%230b0d12' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
@@ -30,7 +29,7 @@
     </div>
 
     <nav class="rail-nav" aria-label="Sections">
-      <span class="nav-hdr">overview</span>
+      <span class="nav-hdr">this month</span>
       <a href="#section-overview" class="nav-item" data-nav="section-overview">
         <svg viewBox="0 0 24 24"><path d="M3 13h6v8H3zM10 3h4v18h-4zM15 9h6v12h-6z"/></svg>
         Summary <kbd>1</kbd>
@@ -39,30 +38,34 @@
         <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 5-8 4 5"/></svg>
         Pace <kbd>2</kbd>
       </a>
-      <a href="#section-budget" class="nav-item" data-nav="section-budget">
-        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 15h3"/></svg>
-        Budget <kbd>3</kbd>
+      <a href="#section-calendar" class="nav-item" data-nav="section-calendar">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
+        Calendar <kbd>3</kbd>
+      </a>
+      <a href="#section-savings" class="nav-item" data-nav="section-savings">
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M16.5 7.5C16 6 14.300 5.500 12 5.500c-2.500 0-4.500 1-4.500 3.200 0 4.600 9.300 2 9.300 6.600 0 2.200-2 3.200-4.800 3.200-2.500 0-4.300-.8-4.800-2.500"/></svg>
+        Savings <kbd>4</kbd>
       </a>
       <a href="#section-categories" class="nav-item" data-nav="section-categories">
         <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-        Categories <kbd>4</kbd>
+        What changed <kbd>5</kbd>
+      </a>
+      <a href="#section-budget" class="nav-item" data-nav="section-budget">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 15h3"/></svg>
+        Budget <kbd>6</kbd>
       </a>
       <span class="nav-hdr">history</span>
-      <a href="#section-calendar" class="nav-item" data-nav="section-calendar">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>
-        Calendar <kbd>5</kbd>
-      </a>
       <a href="#section-trend" class="nav-item" data-nav="section-trend">
         <svg viewBox="0 0 24 24"><rect x="3" y="9" width="4" height="11"/><rect x="10" y="4" width="4" height="16"/><rect x="17" y="12" width="4" height="8"/></svg>
-        Trend <kbd>6</kbd>
+        Trend <kbd>7</kbd>
       </a>
       <a href="#section-networth" class="nav-item" data-nav="section-networth">
         <svg viewBox="0 0 24 24"><path d="M12 3l8 4v6c0 4.5-3.2 7.6-8 8.8C7.2 14.6 4 11.5 4 7V7z"/></svg>
-        Net worth <kbd>7</kbd>
+        Net worth <kbd>8</kbd>
       </a>
       <a href="#section-txns" class="nav-item" data-nav="section-txns">
         <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-        Transactions <kbd>8</kbd>
+        Transactions <kbd>9</kbd>
       </a>
     </nav>
 
@@ -110,8 +113,8 @@
         </div>
 
         <div class="basis-control seg" id="basis-control" role="group" aria-label="Comparison basis">
-          <button type="button" data-basis="same" title="Compare against the equivalent day of last month">same period</button>
-          <button type="button" data-basis="full" title="Compare against the whole of last month">full month</button>
+          <button type="button" data-basis="same" title="Compare against the equivalent day of last month">same<span> period</span></button>
+          <button type="button" data-basis="full" title="Compare against the whole of last month">full<span> month</span></button>
         </div>
 
         <button class="icon-btn" id="theme-toggle" title="Toggle theme (t)" aria-label="Toggle theme">
@@ -133,15 +136,16 @@
 
       <!-- ── overview ── -->
       <section class="section" id="section-overview">
+        <p class="headline" id="headline"></p>
         <div class="kpis">
           <article class="kpi" >
             <header class="kpi-hd"><span class="kpi-lbl">spent · month to date</span><span id="kpi-spend-delta"></span></header>
             <div class="kpi-val num" id="kpi-spend">—</div>
-            <div class="kpi-spark" id="kpi-spend-spark"></div>
+            <div class="kpi-viz" id="kpi-spend-viz"></div>
             <footer class="kpi-ft">
               <span id="kpi-spend-sub" class="kpi-sub"></span>
-              <span class="kpi-raw num" id="kpi-spend-delta-raw"></span>
             </footer>
+            <div class="kpi-vs" id="kpi-spend-vs"></div>
           </article>
 
           <article class="kpi kpi-bench" id="kpi-bench-card"
@@ -151,7 +155,7 @@
               <span class="kpi-date" id="kpi-bench-date"></span>
             </header>
             <div class="kpi-val num" id="kpi-bench">—</div>
-            <div class="kpi-spark" id="kpi-bench-spark"></div>
+            <div class="kpi-viz strip-plot" id="kpi-bench-viz"></div>
             <footer class="kpi-ft"><span id="kpi-bench-sub" class="kpi-sub"></span></footer>
             <div class="kpi-vs" id="kpi-bench-vs"></div>
           </article>
@@ -159,18 +163,19 @@
           <article class="kpi">
             <header class="kpi-hd"><span class="kpi-lbl">projected month end</span><span id="kpi-proj-delta"></span></header>
             <div class="kpi-val num" id="kpi-proj">—</div>
-            <div class="kpi-spark" id="kpi-proj-meter"></div>
+            <div class="kpi-viz" id="kpi-proj-viz"></div>
             <footer class="kpi-ft">
               <span id="kpi-proj-sub" class="kpi-sub"></span>
-              <span class="kpi-raw num" id="kpi-proj-meta"></span>
             </footer>
+            <div class="kpi-vs" id="kpi-proj-vs"></div>
           </article>
 
-          <article class="kpi" id="kpi-nw">
-            <header class="kpi-hd"><span class="kpi-lbl">net worth</span><span id="kpi-nw-delta"></span></header>
-            <div class="kpi-val num" id="kpi-nw-val">—</div>
-            <div class="kpi-spark" id="kpi-nw-spark"></div>
-            <footer class="kpi-ft"><span id="kpi-nw-sub" class="kpi-sub"></span></footer>
+          <article class="kpi" id="kpi-save">
+            <header class="kpi-hd"><span class="kpi-lbl">projected savings rate</span><span id="kpi-save-delta"></span></header>
+            <div class="kpi-val num" id="kpi-save-val">—</div>
+            <div class="kpi-viz" id="kpi-save-viz"></div>
+            <footer class="kpi-ft"><span id="kpi-save-sub" class="kpi-sub"></span></footer>
+            <div class="kpi-vs" id="kpi-save-vs"></div>
           </article>
         </div>
 
@@ -178,7 +183,7 @@
           <div class="strip-cell"><i class="strip-lbl">avg / day</i><b class="strip-val num" id="s-daily">—</b></div>
           <div class="strip-cell"><i class="strip-lbl">days left</i><b class="strip-val num" id="s-left">—</b></div>
           <div class="strip-cell"><i class="strip-lbl">income mtd</i><b class="strip-val num" id="s-income">—</b></div>
-          <div class="strip-cell"><i class="strip-lbl">savings rate</i><b class="strip-val num" id="s-rate">—</b></div>
+          <div class="strip-cell"><i class="strip-lbl">net worth</i><b class="strip-val num" id="s-networth">—</b></div>
           <div class="strip-cell"><i class="strip-lbl" id="s-budget-lbl">budget left</i><b class="strip-val num" id="s-budget">—</b></div>
         </div>
       </section>
@@ -191,11 +196,70 @@
               <h2 class="panel-title">cumulative pace</h2>
               <span class="panel-meta" id="pace-meta"></span>
             </div>
-            <div class="legend" id="pace-legend"></div>
+            <div class="legend">
+              <span class="lg"><i class="k-cur"></i>this month</span>
+              <span class="lg"><i class="k-prior"></i>last month</span>
+              <span class="lg"><i class="k-past"></i>earlier months</span>
+              <span class="lg"><i class="k-proj"></i>at this rate</span>
+            </div>
           </header>
-          <p class="verdict" id="pace-verdict"></p>
-          <div class="chart-box"><canvas id="pace-chart"></canvas></div>
+          <p class="takeaway" id="pace-verdict"></p>
+          <div class="chart-box"><div class="plot" id="pace-chart"></div></div>
           <div class="readouts" id="pace-readout"></div>
+        </div>
+      </section>
+
+      <!-- ── calendar ── -->
+      <section class="section" id="section-calendar">
+        <div class="panel">
+          <header class="panel-hd">
+            <div class="ph-left">
+              <h2 class="panel-title">spend calendar</h2>
+              <span class="panel-meta" id="cal-meta"></span>
+            </div>
+            <div class="ph-right">
+              <div class="cal-legend" id="cal-legend"></div>
+            </div>
+          </header>
+          <p class="takeaway" id="cal-verdict"></p>
+          <div class="cal-wrap" id="cal-body"></div>
+          <div class="mini-grid cal-stats" id="cal-stats"></div>
+          <p class="panel-note" id="cal-summary"></p>
+        </div>
+      </section>
+
+      <!-- ── savings ── -->
+      <section class="section" id="section-savings">
+        <div class="panel">
+          <header class="panel-hd">
+            <div class="ph-left">
+              <h2 class="panel-title">savings rate</h2>
+              <span class="panel-meta" id="save-meta"></span>
+            </div>
+          </header>
+          <p class="takeaway" id="save-verdict"></p>
+          <div class="split" id="save-split"></div>
+          <div class="chart-box sm"><div class="plot" id="savings-chart"></div></div>
+          <p class="panel-note" id="save-note"></p>
+        </div>
+      </section>
+
+      <!-- ── categories ── -->
+      <section class="section" id="section-categories">
+        <div class="panel">
+          <header class="panel-hd">
+            <div class="ph-left">
+              <h2 class="panel-title">what changed</h2>
+              <span class="panel-meta" id="cat-meta"></span>
+            </div>
+            <div class="ph-right">
+              <input type="search" id="cat-filter" class="input" placeholder="filter…" aria-label="Filter categories">
+              <button class="pill" id="movers-toggle" title="Show only categories that moved">movers only</button>
+            </div>
+          </header>
+          <p class="takeaway" id="cat-verdict"></p>
+          <div class="plot bridge" id="bridge-chart"></div>
+          <div class="table-scroll" id="cat-body"></div>
         </div>
       </section>
 
@@ -212,6 +276,7 @@
             </div>
           </header>
 
+          <p class="takeaway" id="budget-verdict"></p>
           <div class="budget-head" id="budget-head" hidden>
             <div class="bh-cell"><i>budgeted</i><b class="num" id="b-total">—</b></div>
             <div class="bh-cell"><i>spent so far</i><b class="num" id="b-spent">—</b></div>
@@ -224,46 +289,6 @@
           </div>
           <div class="budget-sub" id="b-sub"></div>
           <div class="table-scroll" id="budget-rows"></div>
-        </div>
-      </section>
-
-      <!-- ── categories ── -->
-      <section class="section" id="section-categories">
-        <div class="panel">
-          <header class="panel-hd">
-            <div class="ph-left">
-              <h2 class="panel-title">categories · month over month</h2>
-            </div>
-            <div class="ph-right">
-              <input type="search" id="cat-filter" class="input" placeholder="filter…" aria-label="Filter categories">
-              <button class="pill" id="movers-toggle" title="Show only categories that moved">movers only</button>
-            </div>
-          </header>
-          <div id="cat-summary"></div>
-          <div class="table-scroll" id="cat-body"></div>
-        </div>
-      </section>
-
-      <!-- ── calendar ── -->
-      <section class="section" id="section-calendar">
-        <div class="panel">
-          <header class="panel-hd">
-            <div class="ph-left">
-              <h2 class="panel-title">spend calendar</h2>
-              <span class="panel-meta" id="cal-meta"></span>
-            </div>
-            <div class="ph-right">
-              <div class="cal-legend" aria-hidden="true">
-                <span>less</span>
-                <i class="cal-cell lv0"></i><i class="cal-cell lv1"></i><i class="cal-cell lv2"></i>
-                <i class="cal-cell lv3"></i><i class="cal-cell lv4"></i>
-                <span>more</span>
-              </div>
-            </div>
-          </header>
-          <div class="cal-wrap" id="cal-body"></div>
-          <div class="mini-grid cal-stats" id="cal-stats"></div>
-          <p class="panel-note" id="cal-summary"></p>
         </div>
       </section>
 
@@ -284,15 +309,15 @@
               <button type="button" data-r="all">all</button>
             </div>
           </header>
+          <p class="takeaway" id="trend-verdict"></p>
           <div class="strip">
             <div class="strip-cell"><i class="strip-lbl">total spent</i><b class="strip-val num" id="t-spent">—</b></div>
             <div class="strip-cell"><i class="strip-lbl">total earned</i><b class="strip-val num" id="t-earned">—</b></div>
             <div class="strip-cell"><i class="strip-lbl">net saved</i><b class="strip-val num" id="t-net">—</b></div>
             <div class="strip-cell"><i class="strip-lbl">savings rate</i><b class="strip-val num" id="t-rate">—</b></div>
-            <div class="strip-cell"><i class="strip-lbl">avg / month</i><b class="strip-val num" id="t-avg">—</b></div>
+            <div class="strip-cell"><i class="strip-lbl">avg / full month</i><b class="strip-val num" id="t-avg">—</b></div>
           </div>
-          <div class="chart-box sm"><canvas id="trend-chart"></canvas></div>
-          <div class="trend-strip" id="trend-strip"></div>
+          <div class="chart-box sm"><div class="plot" id="trend-chart"></div></div>
           <p class="panel-note" id="trend-note"></p>
         </div>
       </section>
@@ -306,15 +331,15 @@
               <span class="panel-meta" id="nw-meta"></span>
             </div>
           </header>
+          <p class="takeaway" id="nw-verdict"></p>
           <div class="nw">
             <div class="nw-left">
               <div class="nw-val num" id="nw-total">—</div>
               <div class="nw-delta" id="nw-delta"></div>
-              <div class="nw-spark" id="nw-spark"></div>
               <div class="mini-grid" id="nw-stats"></div>
             </div>
             <div class="nw-right">
-              <div class="chart-box xs"><canvas id="networth-chart"></canvas></div>
+              <div class="chart-box xs"><div class="plot" id="networth-chart"></div></div>
               <div class="mix" id="nw-mix"></div>
             </div>
           </div>

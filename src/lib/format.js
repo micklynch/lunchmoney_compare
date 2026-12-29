@@ -20,6 +20,9 @@ export function signedMoney(n) {
   return (n >= 0.004 ? '+' : MINUS) + '$' + _n2.format(Math.abs(n));
 }
 
+/** $1,235 — whole dollars, unsigned, for sentences that carry their own direction */
+export const wholeMoney = n => '$' + _n0.format(Math.abs(n));
+
 /** $12.3k — for axis ticks and dense chips */
 export function compactMoney(n) {
   if (n == null || !Number.isFinite(n)) return '—';
@@ -51,7 +54,15 @@ export function signedPct(n, digits = 1) {
 /** 12.3% (unsigned, for ratios like savings rate / budget used) */
 export function pct(n, digits = 1) {
   if (n == null || !Number.isFinite(n)) return '—';
-  return n.toFixed(digits) + '%';
+  const v = Math.abs(n).toFixed(digits);
+  return (n < 0 && Number(v) !== 0 ? MINUS : '') + v + '%';
+}
+
+/** +3.1 pts / −8.0 pts, for the difference between two rates */
+export function signedPts(n, digits = 1) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  if (Math.abs(n) < 0.05) return '0.0 pts';
+  return (n > 0 ? '+' : MINUS) + Math.abs(n).toFixed(digits) + ' pts';
 }
 
 export const int = n => _n0.format(Math.round(n || 0));

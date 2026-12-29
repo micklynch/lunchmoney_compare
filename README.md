@@ -10,24 +10,31 @@ npm install
 npm run dev      # Vite on :5173, API proxy on :3001
 npm run build    # → dist/
 npm start        # production: serves dist/ + API on :3001
+npm run demo     # the whole thing on invented data, no API key needed
 ```
 
-**Highlights**
+<img width="900" alt="The dashboard running on invented data" src="assets/dashboard.png">
 
-* **Benchmark-first overview** — spend to date, the same period last month, the month-end projection and net worth, each with an inline sparkline and a delta chip.
-* **Pace chart** — cumulative this month against a day-normalised last month, with the region between the two curves shaded (that gap *is* the month-over-month story), a "today" rule, an even-pace benchmark and the projection.
-* **Budget** — every line item with a meter marking where an even pace would put you today, spend to date, the same line a month ago, and what is left. Over-budget rows are flagged.
-* **Categories** — sortable month-over-month table with dual comparison bars, a "biggest movers" summary and a movers-only filter.
-* **Spend calendar** — a GitHub-style contribution grid: rows are weekdays, columns are weeks, and each square's shade is a quantile of *your* daily spending. Hover any day for its total and transaction count.
-* **Trend** — up to 36 months of spend vs earn, with month-over-month percentages drawn above each bar and a 3-month trailing average.
-* **Net worth** — exact current balances, history reconstructed from monthly cash flow, breakdown by account type.
-* **Command palette** (Cmd/Ctrl+K), keyboard navigation (`1`–`8`, `r`, `t`, `f`, `/`), a comparison-basis switch (same period vs. full month), and shareable URLs (`?date=2026-06-15`, `?theme=light`).
+**What it shows**
+
+Every section opens with a sentence saying what the chart below it means this month, so the page can be read from those alone.
+
+* **Overview:** the headline, then spend to date, the same period last month, the projected month end and the projected savings rate.
+* **Pace:** this month's running total against last month's with the gap shaded, and up to eleven earlier months in grey behind for context.
+* **Spend calendar:** a GitHub-style contribution grid. Each square's shade is a quantile of *your* daily spending. The margins show a typical day per weekday (median) and the total per week.
+* **Savings:** where this month's income is going (spent, still to spend, left to save), then the projected rate against the last twelve months and their average.
+* **What changed:** a bridge from last month's total to this month's, category by category, above the full sortable table.
+* **Budget:** every line as a bullet bar, with ticks for an even pace and for last month. Overspending runs past the end of the budget.
+* **Trend:** up to 36 months of earned against spent. The space between the lines is what was saved.
+* **Net worth:** exact current balances, history reconstructed from monthly cash flow, breakdown by account type.
+* **Transactions:** every item, searchable and sortable.
+* **Command palette** (Cmd/Ctrl+K), keyboard navigation (`1`–`9`, `r`, `t`, `f`, `/`), a comparison-basis switch (same period vs. full month), and shareable URLs (`?date=2026-06-15`, `?theme=light`).
 
 **Performance**
 
-The dashboard renders in two phases. Phase one fetches only the month you're looking at (plus the month before) and paints the KPIs, pace, budget, categories and transactions in well under a second. Phase two pulls the deep history that feeds the trend, calendar and net-worth charts; it is anchored on *today*, so its URL never changes as you step through months and it is a cache hit after the first visit.
+The dashboard renders in two phases. Phase one fetches only the month you're looking at (plus the month before) and paints the KPIs, pace, budget, categories and transactions in well under a second. Phase two pulls the deep history that feeds the calendar, savings, trend and net-worth charts and the grey context behind the pace chart; it is anchored on *today*, so its URL never changes as you step through months and it is a cache hit after the first visit.
 
-Beyond that: the proxy paginates and caches responses server-side (deep history goes from ~3.6 s cold to ~30 ms warm), the browser caches in memory and `sessionStorage` (20 min TTL, LRU), charts are created lazily as their section nears the viewport, and the transactions table renders in pages.
+Beyond that: the proxy paginates and caches responses server-side (deep history goes from ~3.6 s cold to ~30 ms warm), the browser caches in memory and `sessionStorage` (20 min TTL, LRU), charts are plain SVG with no chart library to download, and the transactions table renders in pages.
 
 **A note on the Lunchmoney API**
 
@@ -35,7 +42,7 @@ Beyond that: the proxy paginates and caches responses server-side (deep history 
 
 ### Testing
 
-`npm run test:ui` boots the real bundle in jsdom against a running proxy and exercises rendering, sorting, filtering, month stepping, the palette, keyboard shortcuts and the custom canvas plugins (38 assertions). Requires `npm run dev` to be running.
+`npm test` covers the analytics and chart geometry. `npm run test:ui` boots the real bundle in jsdom against a running proxy and exercises rendering, sorting, filtering, month stepping, the palette, keyboard shortcuts and the charts. It needs `npm run dev` or `npm run demo` running.
 
 ### Architecture
 
@@ -43,14 +50,16 @@ Beyond that: the proxy paginates and caches responses server-side (deep history 
 index.html          app shell: rail, topbar, status strip, sections, palette
 src/style.css       design system — dark-first tokens, light override
 src/lib/api.js      cached fetch layer over the Express proxy
-src/lib/compute.js  all analytics: pacing, MoM, budget model, net worth
-src/lib/charts.js   Chart.js factories, lazy registry, custom canvas plugins
+src/lib/compute.js  all analytics: pacing, MoM, savings, bridge, budget, net worth
+src/lib/charts.js   hand-drawn SVG charts, redraw on resize, hover and key readouts
 src/lib/format.js   money / percent formatting with semantic tone
 src/ui/state.js     tiny observable store driving panel re-renders
-src/ui/dom.js       DOM helpers, sparklines, one shared rAF ticker
+src/ui/dom.js       DOM helpers, one shared rAF ticker
+src/ui/story.js     the sentence above each chart
+src/ui/tip.js       the one tooltip
 src/ui/palette.js   command palette
-src/ui/panels/*     one module per section (overview, pace, budget, calendar,
-                      categories, trend, networth, transactions)
+src/ui/panels/*     one module per section (overview, pace, calendar, savings,
+                      categories, budget, trend, networth, transactions)
 server.js           Express proxy to the Lunchmoney API (LM_API_KEY / LM_HOSTNAME)
 ```
 
@@ -114,6 +123,7 @@ Correctness notes:
 * Amounts are aggregated from `to_base` (falling back to `amount`) so multi-currency accounts stay comparable, and spend is taken as an absolute value so the API's sign convention for income does not matter.
 * Budget spend-to-date is computed from those same transactions rather than the API's `spending_to_base`, which reports the whole month for any month already in the past. One source of truth means the budget meter always agrees with the headline numbers.
 * The month-end projection is a plain run-rate. (`actual + budget remaining` is deliberately *not* used — it always collapses to the budget total and tells you nothing.) The budget is shown separately as the target the projection is measured against.
+* The projected savings rate does *not* use that run-rate, because one mortgage payment early or late in the month throws it out by thousands. It uses a *typical finish*: spent so far plus the median of what the last twelve months went on to spend from the same point. Income is the median of the last three full months, or what has already arrived if that is more.
 
 ### Script
 

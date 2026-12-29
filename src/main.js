@@ -10,17 +10,17 @@ import {
   analyze, ymd, addDays, startOfMonth, endOfMonth, shiftMonths, daysInMonth,
 } from './lib/compute.js';
 import { HISTORY_MONTHS } from './lib/util.js';
-import { refreshAllCharts } from './lib/charts.js';
-import { relTime, MONTH_SHORT, MONTH_LONG } from './lib/format.js';
+import { relTime, MONTH_LONG } from './lib/format.js';
 import { clamp } from './lib/util.js';
 
 import { byId, $, $$, esc, stopNumAnimations } from './ui/dom.js';
 import { ui, setState, subscribe } from './ui/state.js';
 import { renderOverview, renderStatusStrip } from './ui/panels/overview.js';
-import { renderPace, bindLegend } from './ui/panels/pace.js';
+import { renderPace } from './ui/panels/pace.js';
 import { renderBudget, bindBudget, syncBasisButtons } from './ui/panels/budget.js';
 import { renderCalendar, bindCalendar } from './ui/panels/calendar.js';
 import { renderCategories, bindCategories } from './ui/panels/categories.js';
+import { renderSavings } from './ui/panels/savings.js';
 import { renderTrend, bindTrend } from './ui/panels/trend.js';
 import { renderNetWorth } from './ui/panels/networth.js';
 import { renderTransactions, bindTransactions } from './ui/panels/transactions.js';
@@ -150,7 +150,11 @@ async function load(dateStr, { force = false } = {}) {
 /** Second paint: only the panels the deep history actually feeds. */
 function renderHistoryPhase() {
   const m = model;
+  renderOverview(m);
+  renderStatusStrip(m);
+  renderPace(m);
   renderCalendar(m);
+  renderSavings(m);
   renderTrend(m);
   renderNetWorth(m);
   const hs = m.historyMonths;
@@ -222,7 +226,6 @@ function renderAll() {
   byId('mp-label').title = `${m.month.long} — click to pick a date`;
   byId('mp-input').value = m.dateStr;
   byId('crumb-leaf').textContent = 'overview';
-  byId('pace-meta').textContent = `${m.month.long} · day ${m.elapsed} of ${m.month.days}`;
   byId('foot-meta').textContent =
     `${m.categories.length} categories · ${m.txCategoryCount} with transactions · refreshed ${relTime(lastLoad)}`;
   const hs = m.historyMonths;
@@ -232,9 +235,10 @@ function renderAll() {
   renderOverview(m);
   renderStatusStrip(m);
   renderPace(m);
-  renderBudget(m);
   renderCalendar(m);
+  renderSavings(m);
   renderCategories(m);
+  renderBudget(m);
   renderTrend(m);
   renderNetWorth(m);
   renderTransactions(m);
@@ -242,8 +246,8 @@ function renderAll() {
 
 /* ── navigation + scroll spy ────────────────────────────────────────── */
 
-const NAV = ['section-overview', 'section-pace', 'section-budget', 'section-categories',
-  'section-calendar', 'section-trend', 'section-networth', 'section-txns'];
+const NAV = ['section-overview', 'section-pace', 'section-calendar', 'section-savings', 'section-categories',
+  'section-budget', 'section-trend', 'section-networth', 'section-txns'];
 
 function gotoSection(id) {
   const el = byId(id);
@@ -312,7 +316,7 @@ function initKeys() {
     if (e.key === 'Escape' && paletteOpen()) return;
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
 
-    if (e.key >= '1' && e.key <= '8') {
+    if (e.key >= '1' && e.key <= '9') {
       e.preventDefault();
       gotoSection(NAV[Number(e.key) - 1]);
     } else if (e.key === 'r') {
@@ -337,11 +341,6 @@ function initKeys() {
 function toggleTheme() {
   theme = theme === 'dark' ? 'light' : 'dark';
   applyTheme(theme);
-  if (model) {
-    refreshAllCharts();
-    // fonts/metrics can shift slightly across themes; re-render text for safety
-    renderStatusStrip(model);
-  }
 }
 
 /* ── command palette ────────────────────────────────────────────────── */
@@ -350,12 +349,13 @@ function initCommands() {
   setCommands([
     { id: 'nav:overview', group: 'jump to', title: 'Overview', kbd: '1' },
     { id: 'nav:pace', group: 'jump to', title: 'Cumulative pace', kbd: '2' },
-    { id: 'nav:budget', group: 'jump to', title: 'Budget', kbd: '3' },
-    { id: 'nav:categories', group: 'jump to', title: 'Categories', kbd: '4' },
-    { id: 'nav:calendar', group: 'jump to', title: 'Spend calendar', kbd: '5' },
-    { id: 'nav:trend', group: 'jump to', title: 'Monthly trend', kbd: '6' },
-    { id: 'nav:networth', group: 'jump to', title: 'Net worth', kbd: '7' },
-    { id: 'nav:txns', group: 'jump to', title: 'Transactions', kbd: '8' },
+    { id: 'nav:calendar', group: 'jump to', title: 'Spend calendar', kbd: '3' },
+    { id: 'nav:savings', group: 'jump to', title: 'Savings rate', kbd: '4' },
+    { id: 'nav:categories', group: 'jump to', title: 'What changed, by category', kbd: '5' },
+    { id: 'nav:budget', group: 'jump to', title: 'Budget', kbd: '6' },
+    { id: 'nav:trend', group: 'jump to', title: 'Monthly trend', kbd: '7' },
+    { id: 'nav:networth', group: 'jump to', title: 'Net worth', kbd: '8' },
+    { id: 'nav:txns', group: 'jump to', title: 'Transactions', kbd: '9' },
 
     { id: 'basis:same', group: 'comparison', title: 'Compare to same period last month', keys: 'proportional day' },
     { id: 'basis:full', group: 'comparison', title: 'Compare to full previous month', keys: 'whole month' },
@@ -375,7 +375,7 @@ function initCommands() {
     { id: 'act:refresh', group: 'actions', title: 'Refresh from Lunchmoney', kbd: 'r' },
     { id: 'act:theme', group: 'actions', title: 'Toggle theme', kbd: 't' },
 
-    { id: 'help:keys', group: 'shortcuts', title: '1–8  jump between sections' },
+    { id: 'help:keys', group: 'shortcuts', title: '1–9  jump between sections' },
     { id: 'help:keys2', group: 'shortcuts', title: '⌘K / Ctrl+K  command palette' },
     { id: 'help:keys3', group: 'shortcuts', title: '/  search transactions · f  flip comparison basis' },
   ], {
@@ -384,6 +384,7 @@ function initCommands() {
     'nav:budget': () => gotoSection('section-budget'),
     'nav:categories': () => gotoSection('section-categories'),
     'nav:calendar': () => gotoSection('section-calendar'),
+    'nav:savings': () => gotoSection('section-savings'),
     'nav:trend': () => gotoSection('section-trend'),
     'nav:networth': () => gotoSection('section-networth'),
     'nav:txns': () => gotoSection('section-txns'),
@@ -449,7 +450,6 @@ function init() {
   $$('.nav-item').forEach(a => a.addEventListener('click', () => document.body.classList.remove('nav-open')));
 
   /* panels */
-  bindLegend();
   bindBudget();
   bindCalendar();
   bindCategories();
