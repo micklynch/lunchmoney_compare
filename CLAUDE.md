@@ -17,7 +17,9 @@ Two deliverables live in this repo:
 - **Run tests:** `uv run python -m unittest test_comparison`
 - **Run a single test:** `uv run python -m unittest test_comparison.TestCalculateDateBoundaries.test_mid_month`
 - **Run the dashboard:** `npm run dev`
-- **Run the dashboard UI smoke test:** `npm run test:ui` (needs `npm run dev` running)
+- **Run the dashboard on invented data (no API key):** `npm run demo`
+- **Run the dashboard unit tests:** `npm test`
+- **Run the dashboard UI smoke test:** `npm run test:ui` (needs `npm run dev` or `npm run demo` running)
 
 ## Web Dashboard
 
@@ -33,29 +35,31 @@ A Vite + Express web dashboard lives alongside the Python script.
 index.html            app shell: rail nav, topbar, status strip, sections, palette
 src/style.css         design system — dark-first CSS custom properties, light override
 src/lib/api.js        cached fetch layer (memory + sessionStorage, 20 min TTL, LRU)
-src/lib/compute.js    ALL analytics — pacing, month-over-month, budget model, net worth
-src/lib/charts.js     Chart.js factories, lazy chart registry, custom canvas plugins
+src/lib/compute.js    ALL analytics — pacing, month-over-month, savings, bridge, budget model, net worth
+src/lib/charts.js     hand-drawn SVG chart builders, resize-aware registry, hover/key readouts
 src/lib/format.js     money / percent formatting with semantic tone helpers
 src/lib/util.js       clamp, debounce, esc, sum, groupBy
 src/ui/state.js       tiny observable store; panels re-render on a reason string
-src/ui/dom.js         DOM helpers, SVG sparklines, one shared rAF number ticker
+src/ui/dom.js         DOM helpers, one shared rAF number ticker
+src/ui/story.js       the takeaway sentence above each chart (reads the model, never calculates)
+src/ui/tip.js         the one shared tooltip
 src/ui/palette.js     command palette (Cmd+K / Ctrl+K)
-src/ui/panels/*.js    one module per section: overview, pace, budget, calendar,
-                      categories, trend, networth, transactions
+src/ui/panels/*.js    one module per section: overview, pace, calendar, savings,
+                      categories, budget, trend, networth, transactions
 server.js             Express proxy to the Lunchmoney API (needs the LM_* keys)
 ```
 
 ### API proxy endpoints
 
-`/api/transactions`, `/api/assets`, `/api/plaid_accounts`, `/api/budgets` (transactions and budgets take `start_date`/`end_date`).
+`/api/transactions`, `/api/assets`, `/api/plaid_accounts`, `/api/budgets`, `/api/recurring` (transactions, budgets and recurring take `start_date`/`end_date`).
 
 ### Data loading — two phases
 
-**Phase 1 (fast, ~0.5 s):** current month to date, full previous month, budgets, assets, plaid — in parallel. This alone is enough to render the KPIs, pace chart, budget, categories and transactions, i.e. the entire month-over-month story.
+**Phase 1 (fast, ~0.5 s):** current month to date, full previous month, budgets, recurring items, assets, plaid — in parallel. This alone is enough to render the KPIs, pace chart, budget, categories and transactions, i.e. the entire month-over-month story.
 
-**Phase 2 (deep history):** a rolling `HISTORY_MONTHS` (36) window **anchored on today, not the reference date**. Because its URL never changes as the user steps through months, it is a client cache hit after the first visit and only feeds the trend, calendar and net-worth panels. `renderHistoryPhase()` re-renders just those three.
+**Phase 2 (deep history):** a rolling `HISTORY_MONTHS` (36) window **anchored on today, not the reference date**. Because its URL never changes as the user steps through months, it is a client cache hit after the first visit and feeds the calendar, savings, trend and net-worth panels, the grey context in the pace chart and the overview's projections. `renderHistoryPhase()` re-renders those. Until it lands `model.hasHistory` is false and the savings projection is held back rather than shown and then revised.
 
-Budgets / assets / plaid degrade to null on failure; a failure renders a banner, never destroys the shell.
+Budgets / recurring / assets / plaid degrade to null on failure; a failure renders a banner, never destroys the shell.
 
 ### The Lunchmoney API (read before touching `server.js`)
 
@@ -68,21 +72,23 @@ Budgets / assets / plaid degrade to null on failure; a failure renders a banner,
 
 - **`compute.js` is the single source of truth.** Panels never do arithmetic; they render the model it returns.
 - **Same-period comparison is one function.** `equivalentDay(elapsed, daysCur, daysPrev)` picks the calendar day of the previous month that lines up proportionally (day 15 of a 30-day month → day 16 of a 31-day month). Every "versus last month" figure — the KPI benchmark, category deltas, budget rows, the day-normalised pace curve — derives from it.
-- **Aggregate on `to_base`, not `amount`**, so multi-currency accounts stay comparable; take spend as an absolute value so the API's income sign convention does not matter.
+- **Aggregate on `to_base`, not `amount`**, so multi-currency accounts stay comparable.
+- **Refunds reduce spending.** The API returns debits as positive and credits as negative, so sum the signed amount; never `Math.abs` a spending transaction. Running totals can therefore step down. Income is still taken as an absolute value.
 - **Budget spend-to-date is computed from the transactions we already hold**, not from the API's `spending_to_base` (which reports the whole month for any month already in the past). One source of truth means the budget meter always agrees with the headline numbers.
-- **The projection is a run-rate.** Do not reintroduce `spent + budget remaining` — that always collapses to the budget total and says nothing. The budget is a *target* shown alongside the projection, not an input to it.
-- **Chart colours come from CSS custom properties** (`--c-cur`, `--c-prior`, …) read at construction time, which is why `refreshAllCharts()` rebuilds every chart on a theme flip.
-- **Custom canvas plugins must be passed as the third `Chart` constructor argument**, not inside the config object.
-- **Charts are lazy.** `chart(id, factory, model)` defers creation until the canvas nears the viewport.
+- **The month-end projection is spent so far plus unpaid recurring bills, and nothing else.** No run-rate, no everyday spending, no `spent + budget remaining`. `buildRecurring()` reads Lunchmoney's `recurring_items` and counts each occurrence this month with no matched payment by the reference date, overdue ones included. The budget is a *target* shown alongside it, not an input.
+- **The savings projection is a typical finish, not the month-end projection.** `typicalFinish()` adds the median of what recent months went on to spend from this same point. Bills alone leave out everyday spending, which would promise far too high a savings rate early in the month. Show it labelled ("typical finish", "if the rest of the month is typical") so the two are never confused.
+- **Charts are SVG strings styled by CSS classes** (`.v-cur`, `.v-prior`, …) that read the design tokens, so a theme flip needs no redraw. `plot(id, build, data, label)` calls `build(data, width, height)` at the real pixel width and again on resize.
+- **One thing per chart wears the accent; the rest is grey context.** Label lines where they end rather than in a legend. Green and red always come with a sign or a direction as well, since they are hard to tell apart for colour-blind readers.
+- **Every chart has a takeaway sentence** in `story.js`, which is also its `aria-label`. If a chart needs two sentences to say what it shows, it is probably two charts.
 - **State changes go through `setState(patch, reason)`**; passing a reason always emits, even when no tracked value changed (some panels keep local sort state).
 
 ### UI
 
 - **Layout:** fixed left rail (section nav + palette trigger), sticky topbar (month stepper, comparison-basis switch, theme, refresh), a sticky status strip with the headline month-over-month numbers, then full-width panels.
-- **Sections top to bottom:** overview KPIs → cumulative pace → budget → categories → spend calendar → monthly trend → net worth → transactions.
+- **Sections top to bottom:** headline and KPIs → cumulative pace → spend calendar → savings rate → what changed (bridge + categories) → budget → monthly trend → net worth → transactions.
 - **Calendar:** rows are weekdays, columns are weeks, exactly `CALENDAR_WEEKS` (52) Monday-aligned columns ending on the reference date. Shade levels are quantiles of the user's own non-zero daily spend, not fixed dollar steps. Days outside the fetched history render as `unknown` (hatched), never as $0 — "no data" and "spent nothing" are different claims. Income is excluded: the grid shows spending.
 - **Theme:** dark by default; toggle persisted to `localStorage`; `?theme=light|dark` and `?date=YYYY-MM-DD` URL params supported (the date is kept in sync with history, so any view is shareable).
-- **Keyboard:** `1`–`8` jump to sections, Cmd/Ctrl+K palette, `r` refresh, `t` theme, `f` flip comparison basis, `/` search transactions.
+- **Keyboard:** `1`–`9` jump to sections, Cmd/Ctrl+K palette, `r` refresh, `t` theme, `f` flip comparison basis, `/` search transactions.
 - **Unambiguous numbers:** the benchmark KPI states whose figure it is showing — labelled *spent last month · same period*, badged with the date, with an explicit `you spent X → that is less by Y (−Z%)` block beneath. Keep this property when touching the overview.
 
 ## Architecture

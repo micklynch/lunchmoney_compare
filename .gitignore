@@ -7,6 +7,7 @@ venv
 uv.lock
 
 !assets/lunchmoney_compare_example.png
+!assets/dashboard.png
 node_modules/
 dist/
 .claude

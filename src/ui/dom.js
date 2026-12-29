@@ -1,4 +1,4 @@
-// Tiny DOM toolkit: hyperscript-lite, sparklines, and a single shared rAF
+// Tiny DOM toolkit: element helpers and a single shared rAF
 // ticker for number animations (one loop for the whole page, not N loops).
 
 import { esc, clamp, prefersReducedMotion } from '../lib/util.js';
@@ -46,54 +46,6 @@ export function stopNumAnimations() {
   rafId = 0;
 }
 
-/* ── SVG sparkline ──────────────────────────────────────────── */
-
-/**
- * Inline SVG sparkline. Cheap (no canvas), crisp at any DPI, and scales to
- * whatever box the CSS gives it thanks to `vector-effect: non-scaling-stroke`.
- */
-export function sparkline(values, opts = {}) {
-  const {
-    w = 120,
-    h = 34,
-    color = 'currentColor',
-    fill = true,
-    fillOpacity = 0.16,
-    dash = '',
-    width = 1.5,
-    pad = 1.5,
-  } = opts;
-
-  const vals = (values || []).filter(v => Number.isFinite(v));
-  if (vals.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}" aria-hidden="true"></svg>`;
-
-  const min = Math.min(...vals);
-  const max = Math.max(...vals);
-  const span = max - min || 1;
-  const stepX = (w - pad * 2) / (vals.length - 1);
-  const y = v => h - pad - ((v - min) / span) * (h - pad * 2);
-
-  let d = '';
-  for (let i = 0; i < vals.length; i++) {
-    const px = (pad + i * stepX).toFixed(2);
-    const py = y(vals[i]).toFixed(2);
-    d += (i ? 'L' : 'M') + px + ' ' + py;
-  }
-  const area = `${d}L${(pad + (vals.length - 1) * stepX).toFixed(2)} ${h}L${pad} ${h}Z`;
-  const gid = 'sg' + Math.random().toString(36).slice(2, 8);
-
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${color}" stop-opacity="${fillOpacity}"/>
-      <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
-    </linearGradient></defs>
-    ${fill ? `<path d="${area}" fill="url(#${gid})" stroke="none"/>` : ''}
-    <path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"
-      stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"
-      ${dash ? `stroke-dasharray="${dash}"` : ''}/>
-  </svg>`;
-}
-
 /* ── element building ──────────────────────────────────────── */
 
 export function setHTML(el, html) {
@@ -101,5 +53,3 @@ export function setHTML(el, html) {
 }
 
 export { esc };
-
-/* ── misc ───────────────────────────────────────────────────── */

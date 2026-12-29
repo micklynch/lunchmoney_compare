@@ -4,9 +4,10 @@
  * Boots the real application bundle inside jsdom against a live Lunchmoney
  * proxy and exercises the interactions that unit tests cannot reach: rendering,
  * sorting, filtering, month stepping, the command palette, keyboard shortcuts
- * and the custom canvas chart plugins.
+ * and the chart readouts.
  *
- *   npm run dev          # terminal 1 — API proxy on :3001
+ *   npm run dev          # terminal 1 — API proxy on :3001 (or `npm run demo`,
+ *                        # which needs no API key and serves invented data)
  *   npm run test:ui      # terminal 2
  *
  * Set SMOKE_DATE=YYYY-MM-DD to target a month with budgets configured.
@@ -80,27 +81,6 @@ window.matchMedia = window.matchMedia || (q => ({
   matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
 }));
 
-/* Chart.js stand-in: every builder + option object is still constructed, only
-   the 2D context is faked. Custom plugins are pulled off the instances and
-   invoked manually against a stub context further down. */
-const charts = [];
-class MockChart {
-  constructor(el, cfg, plugins) {
-    this.canvas = el; this.config = cfg; this.plugins = plugins || [];
-    this.data = cfg.data; this.options = cfg.options;
-    this._rows = cfg.data?.datasets?.[0]?.data || [];
-    charts.push(this);
-  }
-  destroy() { this.destroyed = true; }
-  update() {}
-  setDatasetVisibility(i, v) { this._visible = { ...(this._visible || {}), [i]: v }; }
-  getDatasetMeta(i) {
-    return { data: (this.data.datasets[i]?.data || []).map((_, idx) => ({ x: 40 + idx * 30, y: 200 - idx * 4, width: 20, $meta: this._rows[idx] })) };
-  }
-}
-MockChart.getChart = id => charts.find(c => c.canvas?.id === id && !c.destroyed) || null;
-window.Chart = MockChart;
-
 const d = window.document;
 const t = id => (d.getElementById(id)?.textContent || '').trim().replace(/\s+/g, ' ');
 const rows = s => [...d.querySelectorAll(s)];
@@ -142,7 +122,6 @@ const click = sel => {
   return !!el;
 };
 const key = (k, opts = {}) => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, ...opts }));
-const live = id => charts.filter(c => c.canvas?.id === id && !c.destroyed).pop();
 
 /* ── 3. assertions ──────────────────────────────────────────────────── */
 check('boots without runtime errors', errors.length === 0, errors.slice(0, 2).join(' | '));
@@ -154,18 +133,26 @@ check('deep history arrives within 60s', fullReady, `${coldMs}ms total`);
 check('spend KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-spend')), t('kpi-spend'));
 check('benchmark KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-bench')), t('kpi-bench'));
 check('projection KPI rendered', /^\$[\d,]+\.\d\d$/.test(t('kpi-proj')), t('kpi-proj'));
+check('projection says what it adds', /unpaid bill|no recurring bills left/.test(t('kpi-proj-sub')), t('kpi-proj-sub'));
 check('status strip populated', t('strip-inline').length > 20, t('strip-inline').slice(0, 80));
-check('sparklines emitted', d.querySelectorAll('#kpi-spend-spark svg, #kpi-bench-spark svg').length === 2);
+check('headline states the comparison', /than at this point last month|same pace/.test(t('headline')), t('headline'));
+check('KPI graphics drawn', d.querySelectorAll('#kpi-spend-viz .pair-row').length === 2
+  && !!d.querySelector('#kpi-bench-viz svg .v-dot.cur') && !!d.querySelector('#kpi-proj-viz .bl-now'));
+check('savings rate and its projection shown', /%/.test(t('kpi-save-val')) && /so far.*%/.test(t('kpi-save-vs')), `${t('kpi-save-val')} · ${t('kpi-save-vs')}`);
+check('net worth picks up the deep history', /\$/.test(t('s-networth')), t('s-networth'));
 
 /* pace */
 check('pace verdict written', t('pace-verdict').length > 20, t('pace-verdict').slice(0, 70));
-check('legend toggles present', d.querySelectorAll('#pace-legend .lg').length === 4);
+check('pace draws both months over earlier ones', !!d.querySelector('#pace-chart .v-cur') && !!d.querySelector('#pace-chart .v-prior')
+  && d.querySelectorAll('#pace-chart .v-past').length >= 6, `${d.querySelectorAll('#pace-chart .v-past').length} earlier months`);
+check('pace shades the gap and marks the day', !!d.querySelector('#pace-chart .v-fill-good, #pace-chart .v-fill-bad') && !!d.querySelector('#pace-chart .v-today'));
 check('readouts present', d.querySelectorAll('#pace-readout .readout').length === 4);
 
 /* budget */
 const budgetRows = rows('#budget-rows tbody tr');
 check('budget rows rendered', budgetRows.length > 0, `${budgetRows.length} rows`);
-check('pace markers drawn', d.querySelectorAll('#budget-rows .meter-marker').length > 0);
+check('bullet rows carry pace and last month', d.querySelectorAll('#budget-rows td .br-pace').length === budgetRows.length
+  && d.querySelectorAll('#budget-rows td .br-last').length === budgetRows.length);
 const budgetFirst = () => d.querySelector('#budget-rows tbody tr .name')?.textContent.trim();
 const b0 = budgetFirst();
 click('#budget-rows th[data-k="remaining"]'); await wait(60);
@@ -180,7 +167,7 @@ bf.value = ''; bf.dispatchEvent(new window.Event('input', { bubbles: true })); a
 
 /* categories */
 check('category rows rendered', rows('#cat-body tbody tr').length > 0, `${rows('#cat-body tbody tr').length} rows`);
-check('movers summary populated', d.querySelectorAll('#cat-summary .mv-line').length > 0);
+check('bridge explains the change', d.querySelectorAll('#bridge-chart .v-bar').length > 0 && /biggest reason/.test(t('cat-verdict')), t('cat-verdict'));
 const c0 = rows('#cat-body tbody tr').map(r => r.querySelector('.name').textContent.trim()).join();
 click('#cat-body th[data-k="now"]'); await wait(60);
 check('category sorting works', c0 !== rows('#cat-body tbody tr').map(r => r.querySelector('.name').textContent.trim()).join());
@@ -203,7 +190,9 @@ check('trend reaches beyond a year', (() => {
   return true;
 })());
 await wait(300);
-const allMonths = rows('#trend-strip .mbar').length;
+const trendMonths = () => Number(t('trend-meta').match(/(\d+) months/)?.[1]);
+const allMonths = trendMonths();
+check('"all" shows the whole window', allMonths > 24, `${allMonths} months`);
 check('calendar grid renders 52 weeks of cells',
   d.querySelectorAll('#cal-body .cal-cell[data-d]').length >= 350,
   `${d.querySelectorAll('#cal-body .cal-cell[data-d]').length} cells`);
@@ -212,16 +201,22 @@ check('calendar has month captions', d.querySelectorAll('#cal-body .cal-months s
 check('calendar intensity levels are populated',
   d.querySelectorAll('#cal-body .cal-cell.lv1, #cal-body .cal-cell.lv2, #cal-body .cal-cell.lv3, #cal-body .cal-cell.lv4').length > 100,
   `${d.querySelectorAll('#cal-body .cal-cell.lv1, #cal-body .cal-cell.lv2, #cal-body .cal-cell.lv3, #cal-body .cal-cell.lv4').length} shaded`);
+check('calendar uses all four shades', [1, 2, 3, 4].every(n => d.querySelector(`#cal-body .cal-cell.lv${n}`)));
 check('calendar tooltip has content', (() => {
   const cell = d.querySelector('#cal-body .cal-cell[data-d][data-c]:not([data-c="0"])');
   if (!cell) return false;
-  cell.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+  cell.dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true }));
   const tip = d.querySelector('.cal-tip');
   return tip && !tip.hidden && /\$/.test(tip.textContent);
 })(), 'hover a spending day');
-check('calendar shows a spending summary', /days/.test(t('cal-summary')) && !/−\$/.test(t('cal-summary')), t('cal-summary').slice(0, 80));
+check('calendar shows a spending summary', /days/.test(t('cal-summary')) && /no-spend/.test(t('cal-verdict')), t('cal-verdict'));
+
+/* savings */
+check('savings verdict written', /save|saved|income/.test(t('save-verdict')), t('save-verdict'));
+check('savings chart has a bar per month and the average', d.querySelectorAll('#savings-chart .v-bar').length >= 12 && !!d.querySelector('#savings-chart .v-ref'));
+check('income split adds up to the whole month', d.querySelectorAll('#save-split .split-bar .sp').length >= 2);
 click('#trend-range button[data-r="12"]'); await wait(250);
-check('trend returns to 12m', rows('#trend-strip .mbar').length === 12, `${allMonths} → ${rows('#trend-strip .mbar').length}`);
+check('trend returns to 12m', trendMonths() === 12, `${allMonths} → ${trendMonths()}`);
 
 /* transactions */
 const txn0 = rows('#txn-body tr').length;
@@ -248,33 +243,22 @@ check('palette closes and runs the command',
   d.querySelector('#basis-control button[data-basis="full"]').classList.contains('active'));
 click('#basis-control button[data-basis="same"]'); await wait(60);
 
-key('4'); await wait(60);
+key('5'); await wait(60);
 check('number key activates nav', d.querySelector('.nav-item[data-nav="section-categories"]').classList.contains('on'));
 key('t'); await wait(60);
 check('t toggles theme', d.body.classList.contains('light'));
 key('t'); await wait(60);
 
-/* charts + custom plugins */
-check('all three charts built', ['pace-chart', 'trend-chart', 'networth-chart'].every(id => live(id)));
-const ctxStub = new Proxy({}, {
-  get: (_, k) => (k === 'measureText' ? () => ({ width: 30 }) : k === 'canvas' ? {} : () => {}),
-  set: () => true,
-});
-const fake = {
-  ctx: ctxStub,
-  chartArea: { left: 40, right: 900, top: 10, bottom: 300 },
-  scales: { x: { getPixelForValue: v => 40 + (v / 30) * 860 }, y: { getPixelForValue: () => 150 } },
-  getDatasetMeta: i => live('pace-chart').getDatasetMeta(i),
-};
-let pluginErr = null;
-try {
-  const [gap, today] = live('pace-chart').plugins;
-  gap.beforeDatasetsDraw(fake, null, { today: 15, curIdx: 1, priorIdx: 0, color: 'rgba(255,0,0,.1)' });
-  today.afterDatasetsDraw(fake, null, { today: 15, label: 'TODAY' });
-  live('trend-chart').plugins[0].afterDatasetsDraw({ ...fake, getDatasetMeta: () => live('trend-chart').getDatasetMeta(0) }, null, { idx: 0 });
-  live('networth-chart').plugins[0].afterDatasetsDraw(fake, null, {});
-} catch (e) { pluginErr = e; }
-check('canvas plugins run clean', !pluginErr, pluginErr ? pluginErr.message : 'gap band · today rule · MoM labels · zero line');
+/* charts */
+const PLOTS = ['pace-chart', 'savings-chart', 'bridge-chart', 'trend-chart', 'networth-chart'];
+check('every chart is drawn', PLOTS.every(id => d.querySelector(`#${id} svg path, #${id} svg rect`)));
+check('every chart carries its takeaway for screen readers', PLOTS.every(id => d.getElementById(id).getAttribute('aria-label').length > 20));
+check('no NaN in chart geometry', !/NaN|undefined|Infinity/.test(PLOTS.map(id => d.getElementById(id).innerHTML).join('')));
+check('arrow keys read a chart out', (() => {
+  d.getElementById('pace-chart').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  const tip = d.querySelector('.cal-tip');
+  return !tip.hidden && /day 1/.test(tip.textContent);
+})());
 
 check('no NaN/undefined leaked into the UI',
   !/NaN|undefined/.test(d.getElementById('content').textContent));
@@ -300,7 +284,7 @@ check('still no runtime errors after navigation', errors.length === 0, errors.sl
   click('#refresh-btn');
   await wait(600);
   check('errors surface in a banner', !d.getElementById('banner').hidden);
-  check('shell survives the error', !!d.getElementById('pace-chart') && d.querySelectorAll('.nav-item').length === 8);
+  check('shell survives the error', !!d.getElementById('pace-chart') && d.querySelectorAll('.nav-item').length === 9);
   window.fetch = realFetch;
   click('#banner-retry');
   await wait(3000);

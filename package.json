@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"vite\" \"node server.js\"",
+    "demo": "LM_API_KEY=demo LM_HOSTNAME=http://localhost:4010 concurrently -k \"node test/mock-lunchmoney.mjs\" \"node server.js\" \"vite\"",
     "build": "vite build",
     "start": "NODE_ENV=production node server.js",
+    "test": "node --test test/compute.test.mjs",
     "test:ui": "node test/ui-smoke.mjs"
   },
   "dependencies": {

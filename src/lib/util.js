@@ -8,6 +8,13 @@ export const sum = (arr, f = x => x) => {
   return t;
 };
 
+export function median(arr) {
+  if (!arr.length) return 0;
+  const s = [...arr].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
 export function groupBy(arr, keyFn) {
   const m = new Map();
   for (const item of arr) {

@@ -1,10 +1,11 @@
-// Categories — a dense, sortable month-over-month table. The default sort is
-// absolute dollar movement versus the same period last month, so the biggest
-// movers are always at the top.
+// What changed — a bridge from last month's spending to this month's, then every
+// category in a sortable table. The default sort is absolute dollar movement,
+// so the table opens in the same order as the bridge's story.
 
 import { byId, setHTML, esc } from '../dom.js';
-import { money, signedMoney, signedPct, pct, tone } from '../../lib/format.js';
-import { clamp } from '../../lib/util.js';
+import { money, signedMoney, signedPct, pct, tone, MONTH_SHORT } from '../../lib/format.js';
+import { plot, bridgeChart, BRIDGE_ROW } from '../../lib/charts.js';
+import { bridgeStory, speak } from '../story.js';
 import { ui, setState, lastOf, deltaOf, deltaPctOf } from '../state.js';
 
 const SORTS = {
@@ -20,11 +21,12 @@ export function renderCategories(m) {
   const host = byId('cat-body');
   if (!m.categories.length) {
     host.innerHTML = `<div class="empty">Nothing recorded in ${esc(m.month.long)} yet.</div>`;
-    setHTML(byId('cat-summary'), '');
+    setHTML(byId('cat-verdict'), '');
+    byId('bridge-chart').hidden = true;
     return;
   }
 
-  const max = m.maxCat;
+  renderBridge(m);
   const q = (ui.catFilter || '').trim().toLowerCase();
   let rows = m.categories;
   if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q));
@@ -38,34 +40,21 @@ export function renderCategories(m) {
     return (av - cv) * ui.catDir;
   });
 
-  /* movers summary */
-  const moved = m.categories.slice().sort((a, b) => Math.abs(deltaOf(b)) - Math.abs(deltaOf(a)));
-  const up = moved.filter(r => deltaOf(r) > 0.005).slice(0, 3);
-  const down = moved.filter(r => deltaOf(r) < -0.005).slice(0, 3);
-  setHTML(byId('cat-summary'), `
-    <div class="movers">
-      <div class="mover-col">
-        <span class="mv-hdr tone-bad">▲ spending more than last month</span>
-        ${up.map(r => moverLine(r)).join('') || '<span class="mv-empty">nothing up</span>'}
-      </div>
-      <div class="mover-col">
-        <span class="mv-hdr tone-good">▼ spending less than last month</span>
-        ${down.map(r => moverLine(r)).join('') || '<span class="mv-empty">nothing down</span>'}
-      </div>
-    </div>`);
+  const max = Math.max(...m.categories.map(r => Math.abs(deltaOf(r))), 0.01);
 
   if (!rows.length) {
     host.innerHTML = `<div class="empty">Nothing matches the current filter.</div>`;
     return;
   }
 
+  const b = m.bridge[ui.basis];
   host.innerHTML = `
     <table class="grid cat-grid">
       <thead>
         <tr>
           <th class="sortable ${key === 'name' ? 'on' : ''}" data-k="name">category</th>
           <th class="num sortable ${key === 'now' ? 'on' : ''}" data-k="now">${esc(m.month.short)}</th>
-          <th class="bar-col">vs ${ui.basis === 'same' ? `same period` : esc(m.prevMonth.short)}</th>
+          <th class="bar-col">less ← → more</th>
           <th class="num sortable ${key === 'last' ? 'on' : ''}" data-k="last">last month</th>
           <th class="num sortable ${key === 'delta' ? 'on' : ''}" data-k="delta">Δ $</th>
           <th class="num sortable ${key === 'deltaPct' ? 'on' : ''}" data-k="deltaPct">Δ %</th>
@@ -78,17 +67,14 @@ export function renderCategories(m) {
           const d = deltaOf(r);
           const dp = deltaPctOf(r);
           const t = tone(d, 'spend');
-          const wNow = max > 0 ? clamp((r.now / max) * 100, 0, 100) : 0;
-          const wLast = max > 0 ? clamp((last / max) * 100, 0, 100) : 0;
+          const width = ((Math.abs(d) / max) * 50).toFixed(1);
           const flat = Math.abs(d) <= 0.005;
           return `<tr class="${r.isNew ? 'is-new' : ''} ${flat ? 'flat' : 'mover'}">
             <td class="name">${esc(r.name)}${r.isNew ? '<span class="tag">new</span>' : ''}</td>
             <td class="num strong">${money(r.now)}</td>
             <td class="bar-col">
-              <span class="dual" title="${money(r.now)} vs ${money(last)}">
-                <span class="dual-now" style="width:${wNow.toFixed(1)}%"></span>
-                <span class="dual-last" style="width:${wLast.toFixed(1)}%"></span>
-              </span>
+              <span class="diverge" title="${money(r.now)} vs ${money(last)}">${flat ? '' :
+                `<i class="${d > 0 ? 'up' : 'down'}" style="width:${width}%"></i>`}</span>
             </td>
             <td class="num dim">${last > 0 ? money(last) : '<span class="zero">—</span>'}</td>
             <td class="num"><span class="tone-${t}">${flat ? '–' : `${d >= 0 ? '▲' : '▼'} $${Math.abs(d).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</span></td>
@@ -100,7 +86,7 @@ export function renderCategories(m) {
     </table>
     <div class="grid-foot">
       <span>${rows.length} of ${m.categories.length} categories</span>
-      <span>total ${money(m.total)} · same-period last month ${money(m.prevSameTotal)} · Δ ${signedMoney(m.delta)}</span>
+      <span>total ${money(b.end)} · ${ui.basis === 'same' ? 'same-period last month' : m.prevMonth.short} ${money(b.start)} · Δ ${signedMoney(b.delta)}</span>
     </div>`;
 
   document.querySelectorAll('#cat-body th.sortable').forEach(th => {
@@ -109,14 +95,17 @@ export function renderCategories(m) {
   });
 }
 
-function moverLine(r) {
-  const d = deltaOf(r);
-  const t = tone(d, 'spend');
-  return `<span class="mv-line">
-    <i class="mv-name">${esc(r.name)}</i>
-    <b class="tone-${t}">${signedMoney(d)}</b>
-    <em class="tone-${t}">${signedPct(deltaPctOf(r), 0)}</em>
-  </span>`;
+function renderBridge(m) {
+  const bridge = m.bridge[ui.basis];
+  const story = bridgeStory(m, ui.basis);
+  const from = ui.basis === 'same' ? `${MONTH_SHORT[m.prevMonth.month]} 1–${m.eqDay}` : m.prevMonth.short;
+  const to = `${MONTH_SHORT[m.month.month]} 1–${m.elapsed}`;
+  const host = byId('bridge-chart');
+  setHTML(byId('cat-verdict'), story);
+  byId('cat-meta').textContent = `${from} → ${to}`;
+  host.hidden = !bridge.steps.length;
+  host.style.height = `${34 + bridge.steps.length * BRIDGE_ROW}px`;
+  if (!host.hidden) plot('bridge-chart', bridgeChart, { bridge, from, to }, speak(story));
 }
 
 export function bindCategories() {

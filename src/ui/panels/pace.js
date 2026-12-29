@@ -1,95 +1,38 @@
-// Pace panel — cumulative month-to-date versus last month, with the gap
-// between the two curves shaded and a "today" rule so the month-over-month
-// position is readable at a glance.
+// Pace panel — this month's running total against last month's, with the gap
+// between them shaded and the earlier months in grey behind for context.
 
-import { byId } from '../dom.js';
-import { chart, paceChartFactory } from '../../lib/charts.js';
-import { money, signedMoney, signedPct, pct, tone, MONTH_SHORT } from '../../lib/format.js';
-
-const SERIES = [
-  { key: 0, label: 'last month', css: 'var(--c-prior)' },
-  { key: 1, label: 'this month', css: 'var(--c-cur)', on: true },
-  { key: 2, label: 'even pace', css: 'var(--c-pace)' },
-  { key: 3, label: 'projection', css: 'var(--c-proj)' },
-];
-
-const hidden = new Set();
+import { byId, setHTML } from '../dom.js';
+import { plot, paceChart } from '../../lib/charts.js';
+import { money, signedMoney, signedPct, tone } from '../../lib/format.js';
+import { paceStory, billsList, speak } from '../story.js';
 
 export function renderPace(m) {
-  chart('pace-chart', paceChartFactory, m);
+  const story = paceStory(m);
+  setHTML(byId('pace-verdict'), story);
+  plot('pace-chart', paceChart, m, speak(story));
+  byId('pace-meta').textContent = `${m.month.long} · day ${m.elapsed} of ${m.month.days}`;
 
   const t = tone(m.delta, 'spend');
-  const paceDelta = m.total - (m.paceSeries[m.elapsed - 1] || 0);
-  const tp = tone(paceDelta, 'spend');
-  const needed = m.remainingDays > 0 ? (m.projection - m.total) / m.remainingDays : 0;
-  const budgetLeft = m.budget ? m.budget.total.remaining : null;
-
+  const n = m.pastMonths.length;
   byId('pace-readout').innerHTML = `
     <div class="readout">
       <span class="ro-lbl">vs same period last month</span>
       <span class="ro-val tone-${t}">${signedMoney(m.delta)}</span>
-      <span class="ro-sub tone-${t}">${signedPct(m.deltaPct, 1)} · ${MONTH_SHORT[m.prevMonth.month]} ${m.eqDay} was ${money(m.prevSameTotal)}</span>
+      <span class="ro-sub tone-${t}">${signedPct(m.deltaPct, 1)} · ${m.prevMonth.name} ${m.eqDay} was ${money(m.prevSameTotal)}</span>
     </div>
     <div class="readout">
-      <span class="ro-lbl">vs even pace</span>
-      <span class="ro-val tone-${tp}">${signedMoney(paceDelta)}</span>
-      <span class="ro-sub">straight-line budget for ${m.elapsed}/${m.month.days} days = ${money(m.paceSeries[m.elapsed - 1] || 0)}</span>
+      <span class="ro-lbl">vs the last ${n || ''} months</span>
+      <span class="ro-val">${n ? `${m.cheaperMonths} of ${n}` : '—'}</span>
+      <span class="ro-sub">${n ? 'months had spent less by this point' : 'loading history…'}</span>
     </div>
     <div class="readout">
-      <span class="ro-lbl">needed / remaining day</span>
-      <span class="ro-val">${money(needed)}</span>
-      <span class="ro-sub">${m.remainingDays} days left to hold ${money(m.projection)}${budgetLeft != null ? ` · ${money(budgetLeft)} still budgeted` : ''}</span>
+      <span class="ro-lbl">room per remaining day</span>
+      <span class="ro-val ${m.roomPerDay < 0 ? 'tone-bad' : ''}">${m.roomPerDay == null ? '—' : m.roomPerDay > 0 ? money(m.roomPerDay) : 'none'}</span>
+      <span class="ro-sub">${m.roomPerDay == null ? 'the month is complete' : `${m.bills?.total > 0 ? 'on top of bills due, ' : ''}to stay under ${m.prevMonth.name}; you average ${money(m.dailyAvg)}`}</span>
     </div>
     <div class="readout">
       <span class="ro-lbl">month-end estimate</span>
-      <span class="ro-val tone-${tone(m.projectionVsPrev)}">${money(m.projection)}</span>
-      <span class="ro-sub">${signedPct(m.projectionVsPrevPct, 1)} vs ${m.prevMonth.short} total of ${money(m.prevTotal)}${m.budget ? ` · ${signedMoney(m.projectionVsBudget)} vs budget` : ''}</span>
+      <span class="ro-val ${m.projectionVsPrev > 0.005 ? 'tone-bad' : ''}">${money(m.projection)}</span>
+      <span class="ro-sub">${signedPct(m.projectionVsPrevPct, 1)} vs ${m.prevMonth.name} total of ${money(m.prevTotal)}${billsList(m) ? ` · still due: ${billsList(m)}` : ''}</span>
     </div>`;
-
-  byId('pace-verdict').innerHTML = verdict(m);
-  renderLegend();
-}
-
-function verdict(m) {
-  if (!m.total) return `<span class="tone-flat">No spending recorded yet this month.</span>`;
-  const d = m.delta;
-  const pctW = Math.abs(m.deltaPct);
-  if (Math.abs(d) < Math.max(25, m.prevSameTotal * 0.02)) {
-    return `<b class="tone-flat">On par.</b> You are within ${money(Math.abs(d))} of where you were on ${MONTH_SHORT[m.prevMonth.month]} ${m.eqDay}.`;
-  }
-  if (d > 0) {
-    return `<b class="tone-bad">${pctW.toFixed(0)}% ahead of last month's pace.</b>
-      ${money(d)} more spent by day ${m.elapsed} than last month had at day ${m.eqDay}.
-      ${m.budget ? `Still inside budget with ${money(m.budget.total.remaining)} unspent.` : `At this rate the month closes around ${money(m.projection)}.`}`;
-  }
-  return `<b class="tone-good">${pctW.toFixed(0)}% behind last month's pace.</b>
-    ${money(-d)} less spent by day ${m.elapsed} than last month had at day ${m.eqDay}.
-    ${m.budget ? `That leaves ${money(m.budget.total.remaining)} still budgeted for ${m.remainingDays} days.` : `At this rate the month closes around ${money(m.projection)}.`}`;
-}
-
-function renderLegend() {
-  const wrap = byId('pace-legend');
-  if (!wrap) return;
-  wrap.innerHTML = SERIES.map(s => {
-    const off = hidden.has(s.key);
-    return `<button type="button" class="lg ${off ? 'off' : ''}" data-key="${s.key}">
-      <i style="background:${s.css}"></i>${s.label}</button>`;
-  }).join('');
-}
-
-export function bindLegend(onChange) {
-  byId('pace-legend').addEventListener('click', e => {
-    const btn = e.target.closest('.lg');
-    if (!btn) return;
-    const key = Number(btn.dataset.key);
-    if (hidden.has(key)) hidden.delete(key);
-    else hidden.add(key);
-    const c = Chart.getChart('pace-chart');
-    if (c) {
-      c.setDatasetVisibility(key, hidden.has(key));
-      c.update();
-    }
-    renderLegend();
-    onChange?.();
-  });
 }
